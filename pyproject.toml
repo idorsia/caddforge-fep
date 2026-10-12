@@ -1,0 +1,43 @@
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+[project]
+name = "caddforge-fep"
+description = "Free energy perturbation workflows for the CADDForge toolbox."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "caddforge-core>=0.21.0",
+  "pdbfixer>=1.9",
+  "rdkit>=2024.03.1",
+]
+dynamic = ["version"]
+authors = [
+  { name = "Manuel Sellner", email = "manuel.sellner@idorsia.com" },
+  { name = "Christoph Sager", email = "christoph.sager@idorsia.com" },
+]
+license = { text = "MIT" }
+
+[project.entry-points."caddforge.tools"]
+fep-openfe-abfe = "cadd_fep.tool:OpenfeAbfeTool"
+fep-openfe-rbfe-septop = "cadd_fep.tool:OpenfeRbfeSeptopTool"
+
+[project.entry-points."caddforge.gui_extensions"]
+fep-gui = "cadd_fep.gui_extension:FepGuiExtension"
+
+[project.optional-dependencies]
+gui = [
+  "caddforge-gui>=0.2.0",
+  "fastapi>=0.110",
+  "python-multipart>=0.0.21",
+]
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.version]
+source = "vcs"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cadd_fep"]
