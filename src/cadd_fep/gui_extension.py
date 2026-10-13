@@ -44,6 +44,7 @@ from .rbfe import (
     load_network,
     save_network,
 )
+from .openfe_abfe.defaults import DEFAULT_PROTOCOL_REPEATS, configure_protocol_settings
 from .openfe_abfe.workflow import OpenfeAbfeConfig, OpenfeAbfeWorkflow
 from .openfe_rbfe_septop.workflow import (
     OpenfeRbfeSeptopConfig,
@@ -1562,13 +1563,15 @@ def openfe_abfe_run(payload: dict[str, Any]) -> dict[str, Any]:
 
 @router.get("/openfe-abfe/settings")
 def openfe_abfe_settings() -> dict[str, Any]:
-    """Return default AbsoluteBindingProtocol settings."""
+    """Return effective CADDForge ABFE protocol defaults."""
     try:
         from openfe.protocols.openmm_afe import AbsoluteBindingProtocol
+        from openff.units import unit
     except ModuleNotFoundError as exc:
         raise HTTPException(status_code=500, detail="OpenFE dependencies are missing.") from exc
 
     settings = AbsoluteBindingProtocol.default_settings()
+    configure_protocol_settings(settings, unit)
     return {"settings": settings.model_dump()}
 
 
@@ -1661,7 +1664,7 @@ async def openfe_abfe_run_upload(
     off_toolkit_backend: str = Form("ambertools"),
     host_min_distance_nm: float = Form(0.5),
     host_max_distance_nm: float = Form(1.5),
-    protocol_repeats: int | None = Form(None),
+    protocol_repeats: int | None = Form(DEFAULT_PROTOCOL_REPEATS),
     run_quickrun: bool = Form(True),
     settings_overrides: str = Form("{}"),
 ) -> dict[str, Any]:

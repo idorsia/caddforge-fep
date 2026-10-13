@@ -13,8 +13,11 @@ import cadd_fep.openfe_abfe.workflow as workflow_module
 
 
 class _DummyUnit:
+    def __init__(self, name: str = "nanometer") -> None:
+        self.name = name
+
     def __rmul__(self, other: float) -> tuple[float, str]:
-        return (other, "nanometer")
+        return (other, self.name)
 
 
 class _DummySmallMoleculeComponent:
@@ -79,8 +82,26 @@ class _DummyAbsoluteBindingProtocol:
                 ]
             ),
             protocol_repeats=3,
-            complex_lambda_settings=SimpleNamespace(lambda_elec=[0.0, 1.0]),
-            complex_simulation_settings=SimpleNamespace(production_length="5 nanosecond"),
+            complex_lambda_settings=SimpleNamespace(
+                lambda_elec=[0.0, 1.0], lambda_vdw=[0.0, 1.0], lambda_restraints=[0.0, 1.0],
+            ),
+            solvent_lambda_settings=SimpleNamespace(
+                lambda_elec=[0.0, 1.0], lambda_vdw=[0.0, 1.0], lambda_restraints=[0.0, 0.0],
+            ),
+            complex_equil_simulation_settings=SimpleNamespace(
+                equilibration_length=None, production_length=None, equilibration_length_nvt=None,
+            ),
+            solvent_equil_simulation_settings=SimpleNamespace(
+                equilibration_length=None, production_length=None, equilibration_length_nvt=None,
+            ),
+            complex_simulation_settings=SimpleNamespace(
+                equilibration_length=None, production_length=None,
+                n_replicas=30, real_time_analysis_interval=None,
+            ),
+            solvent_simulation_settings=SimpleNamespace(
+                equilibration_length=None, production_length=None,
+                n_replicas=14, real_time_analysis_interval=None,
+            ),
             engine_settings=SimpleNamespace(compute_platform="CPU"),
         )
 
@@ -106,7 +127,10 @@ def _install_openfe_stubs(monkeypatch) -> None:
 
     openff_module = types.ModuleType("openff")
     openff_units_module = types.ModuleType("openff.units")
-    openff_units_module.unit = SimpleNamespace(nanometer=_DummyUnit())
+    openff_units_module.unit = SimpleNamespace(
+        nanometer=_DummyUnit(), nanosecond=_DummyUnit("nanosecond"),
+        picosecond=_DummyUnit("picosecond"),
+    )
 
     for name, module in {
         "openfe": openfe_module,

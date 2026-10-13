@@ -94,10 +94,48 @@ partial_charge_method: am1bcc
 off_toolkit_backend: ambertools
 host_min_distance_nm: 0.5
 host_max_distance_nm: 1.5
-protocol_repeats: 3
+protocol_repeats: 1
 settings_overrides:
-  complex_simulation_settings.production_length: 5 nanosecond
+  complex_simulation_settings.real_time_analysis_interval: 10 picosecond
+  complex_equil_simulation_settings.equilibration_length: 0.2 nanosecond
+  complex_equil_simulation_settings.production_length: 0.5 nanosecond
+  complex_equil_simulation_settings.equilibration_length_nvt: 0.10 nanosecond
+  complex_simulation_settings.equilibration_length: 0.2 nanosecond
+  complex_simulation_settings.production_length: 2.0 nanosecond
+  complex_simulation_settings.n_replicas: 68
+  solvent_equil_simulation_settings.equilibration_length: 0.1 nanosecond
+  solvent_equil_simulation_settings.production_length: 0.5 nanosecond
+  solvent_equil_simulation_settings.equilibration_length_nvt: 0.05 nanosecond
+  solvent_simulation_settings.equilibration_length: 0.1 nanosecond
+  solvent_simulation_settings.production_length: 1 nanosecond
+  solvent_simulation_settings.real_time_analysis_interval: 10 picosecond
+  solvent_simulation_settings.n_replicas: 60
   engine_settings.compute_platform: CUDA
+  complex_lambda_settings.lambda_elec:
+    [0, 0.05, 0.1, 0.14, 0.19, 0.24, 0.29, 0.33, 0.38, 0.43, 0.48, 0.52, 0.57, 0.62, 0.67, 0.71,
+      0.76, 0.81, 0.86, 0.9, 0.95, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+      1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+  complex_lambda_settings.lambda_vdw:
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.06, 0.12, 0.18, 0.24,
+      0.28, 0.32, 0.36, 0.4, 0.44, 0.48, 0.52, 0.56, 0.6, 0.62, 0.64, 0.66, 0.68, 0.69, 0.7, 0.71,
+      0.72, 0.73, 0.74, 0.75, 0.76, 0.77, 0.78, 0.79, 0.8, 0.81, 0.82, 0.83, 0.83, 0.84, 0.85,
+      0.86, 0.87, 0.88, 0.89, 0.9, 0.91, 0.92, 0.94, 0.96, 0.98, 1]
+  complex_lambda_settings.lambda_restraints:
+    [0, 0, 0, 0.01, 0.01, 0.02, 0.03, 0.04, 0.06, 0.07, 0.09, 0.11, 0.13, 0.16, 0.18, 0.21, 0.24,
+      0.27, 0.3, 0.33, 0.37, 0.4, 0.44, 0.49, 0.53, 0.57, 0.62, 0.67, 0.72, 0.77, 0.83, 0.88,
+      0.94, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+      1, 1, 1, 1, 1, 1, 1]
+  solvent_lambda_settings.lambda_elec:
+    [0, 0.01, 0.02, 0.03, 0.04, 0.07, 0.09, 0.11, 0.13, 0.15, 0.17, 0.22, 0.26, 0.3, 0.35, 0.39,
+      0.43, 0.48, 0.52, 0.57, 0.61, 0.65, 0.7, 0.74, 0.78, 0.83, 0.87, 0.91, 0.96, 1, 1, 1, 1,
+      1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+  solvent_lambda_settings.lambda_vdw:
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0.1, 0.18, 0.26, 0.32, 0.38, 0.42, 0.46, 0.5, 0.53, 0.56, 0.59, 0.62, 0.65, 0.68, 0.71,
+      0.74, 0.76, 0.78, 0.8, 0.81, 0.83, 0.84, 0.86, 0.88, 0.9, 0.92, 0.94, 0.96, 0.98, 1]
+  solvent_lambda_settings.lambda_restraints:
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 run_quickrun: true
 quickrun_extra_args: []
 ```
@@ -122,8 +160,25 @@ quickrun_extra_args: []
 #### Protocol options
 - `host_min_distance_nm` (`float`, default `0.5`): Minimum Boresch restraint host distance in nm.
 - `host_max_distance_nm` (`float`, default `1.5`): Maximum Boresch restraint host distance in nm.
-- `protocol_repeats` (`int | None`): Optional override for protocol repeats.
-- `settings_overrides` (`dict[str, Any]`, default `{}`): Dot-path overrides applied to the OpenFE settings object.
+- `protocol_repeats` (`int | None`, default `1`): Number of independent protocol repeats per leg. Explicit `null` retains OpenFE's repeat default.
+- `settings_overrides` (`dict[str, Any]`): The ABFE defaults below, merged with explicit dot-path overrides. Omitted, empty, or partial dictionaries retain all unspecified defaults.
+
+| Settings group | NVT equilibration | Equilibration | Production | Lambda replicas | Analysis interval |
+| --- | --- | --- | --- | --- | --- |
+| Complex pre-equilibration | 0.10 ns | 0.2 ns | 0.5 ns | — | — |
+| Complex alchemical simulation | — | 0.2 ns | 2.0 ns | 68 | 10 ps |
+| Solvent pre-equilibration | 0.05 ns | 0.1 ns | 0.5 ns | — | — |
+| Solvent alchemical simulation | — | 0.1 ns | 1 ns | 60 | 10 ps |
+
+The default compute platform is `CUDA`. Each complex lambda array has 68 entries;
+each solvent lambda array has 60 entries, with solvent restraints zero throughout.
+`n_replicas` counts lambda replicas within a leg; it is distinct from independent
+`protocol_repeats`. Keep each leg's three lambda-array lengths consistent with its
+replica count when overriding the schedules.
+
+The CLI, Python API, and GUI use the same defaults. Explicit
+`settings_overrides.protocol_repeats` takes precedence over the top-level
+`protocol_repeats`. Generated examples specify repeats only at the top level.
 
 `settings_overrides` accepts plain values or strings of the form `<number> <unit>`, for example:
 - `5 nanosecond`

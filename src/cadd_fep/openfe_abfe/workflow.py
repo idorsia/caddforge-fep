@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from copy import deepcopy
 import errno
 import json
 import logging
@@ -13,7 +15,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from caddforge.config import BaseConfig
 from caddforge.core.job import Job, JobStatus
@@ -21,6 +23,13 @@ from caddforge.core.job_registry import record_job, update_status
 from caddforge.core.result import Result
 from caddforge.core.runtime_context import RuntimeContext, context_from_job, invoke_with_optional_context
 from caddforge.core.workflow import Workflow
+
+from .defaults import (
+    DEFAULT_PROTOCOL_REPEATS,
+    coerce_setting_value,
+    configure_protocol_settings,
+    default_settings_overrides,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -65,12 +74,14 @@ class OpenfeAbfeConfig(BaseConfig):
         1.5, gt=0, description="Max distance for Boresch restraints (nm)."
     )
     protocol_repeats: int | None = Field(
-        None, ge=1, description="Override the number of protocol repeats (replicas)."
+        DEFAULT_PROTOCOL_REPEATS,
+        ge=1,
+        description="Number of independent protocol repeats; None keeps the OpenFE default.",
     )
     settings_overrides: dict[str, Any] = Field(
-        default_factory=dict,
+        default_factory=default_settings_overrides,
         description=(
-            "Dot-path overrides applied to AbsoluteBindingProtocol settings, "
+            "ABFE defaults merged with explicit dot-path overrides, "
             "e.g. complex_simulation_settings.production_length."
         ),
     )
@@ -90,6 +101,16 @@ class OpenfeAbfeConfig(BaseConfig):
     quickrun_extra_args: list[str] = Field(
         default_factory=list, description="Extra arguments passed to openfe quickrun."
     )
+
+    @field_validator("settings_overrides", mode="before")
+    @classmethod
+    def _merge_settings_defaults(cls, value: Any) -> Any:
+        """Keep unspecified ABFE defaults when a partial override mapping is supplied."""
+        if isinstance(value, Mapping):
+            defaults = default_settings_overrides()
+            defaults.update(deepcopy(dict(value)))
+            return defaults
+        return value
 
     @model_validator(mode="after")
     def _validate_inputs(self) -> "OpenfeAbfeConfig":
@@ -114,12 +135,6 @@ class OpenfeAbfeConfig(BaseConfig):
                 "off_toolkit_backend": "ambertools",
                 "host_min_distance_nm": 0.5,
                 "host_max_distance_nm": 1.5,
-                "protocol_repeats": 3,
-                "settings_overrides": {
-                    "protocol_repeats": 1,
-                    "complex_simulation_settings.production_length": "5 nanosecond",
-                    "engine_settings.compute_platform": "CUDA",
-                },
                 "run_quickrun": True,
                 "quickrun_extra_args": [],
             }
@@ -253,36 +268,16 @@ class OpenfeAbfeWorkflow(Workflow):
             )
 
     @staticmethod
-    def _coerce_setting_value(value, unit_module):
-        if isinstance(value, str):
-            parts = value.split()
-            if len(parts) == 2:
-                number, unit_name = parts
-                try:
-                    unit_obj = getattr(unit_module, unit_name)
-                except AttributeError:
-                    return value
-                try:
-                    return float(number) * unit_obj
-                except ValueError:
-                    return value
-        return value
+    def _coerce_setting_value(value: Any, unit_module: Any) -> Any:
+        return coerce_setting_value(value, unit_module)
 
-    def _apply_settings_overrides(self, settings, unit_module) -> None:
-        if not self.config.settings_overrides:
-            return
-        for path, value in self.config.settings_overrides.items():
-            segments = path.split(".")
-            target = settings
-            for segment in segments[:-1]:
-                if not hasattr(target, segment):
-                    raise ValueError(f"Unknown settings path segment '{segment}' in '{path}'.")
-                target = getattr(target, segment)
-            final_attr = segments[-1]
-            if not hasattr(target, final_attr):
-                raise ValueError(f"Unknown settings attribute '{final_attr}' in '{path}'.")
-            coerced = self._coerce_setting_value(value, unit_module)
-            setattr(target, final_attr, coerced)
+    def _apply_settings_overrides(self, settings: Any, unit_module: Any) -> None:
+        configure_protocol_settings(
+            settings,
+            unit_module,
+            protocol_repeats=self.config.protocol_repeats,
+            overrides=self.config.settings_overrides,
+        )
 
     def _resolve_work_run_dir(
         self,
@@ -465,8 +460,6 @@ class OpenfeAbfeWorkflow(Workflow):
             settings = AbsoluteBindingProtocol.default_settings()
             settings.restraint_settings.host_min_distance = self.config.host_min_distance_nm * unit.nanometer  # type: ignore[attr-defined]
             settings.restraint_settings.host_max_distance = self.config.host_max_distance_nm * unit.nanometer  # type: ignore[attr-defined]
-            if self.config.protocol_repeats is not None:
-                settings.protocol_repeats = self.config.protocol_repeats  # type: ignore[attr-defined]
             self._apply_settings_overrides(settings, unit)
 
             logger.info("Protocol repeats: %s", settings.protocol_repeats)

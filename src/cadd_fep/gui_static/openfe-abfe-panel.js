@@ -77,7 +77,7 @@ const buildOpenfeForm = () => {
   offToolkit.value = "ambertools";
   const hostMin = createNumberInput("Host min distance (nm)", 0.5);
   const hostMax = createNumberInput("Host max distance (nm)", 1.5);
-  const protocolRepeats = createNumberInput("Protocol repeats (optional)", "");
+  const protocolRepeats = createNumberInput("Protocol repeats", 1);
   const runQuickrun = true;
   const settingsOverrides = createTextarea("Additional overrides JSON (optional)");
   const settingsContainer = document.createElement("div");
