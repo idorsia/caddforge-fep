@@ -426,11 +426,13 @@ manifest directory; gzip-wrapped self-contained network bundles are staged as pl
 `.github/workflows/release.yml` builds a wheel and source archive, validates
 metadata, and tests the installed wheel on Linux with Python 3.10 and 3.12.
 The lightweight test selection is recorded in `scripts/ci_tests.json`;
-external scientific engines are validated separately.
+external scientific engines are validated separately. CI installs the same
+wheel with its `[gui]` extra so GUI regression tests use the declared GUI
+dependencies, including `caddforge-gui`.
 
 Pushing a matching `v*` release tag publishes the tested artifacts to PyPI.
 Branch pushes, pull requests and manual runs never publish. Configure a
 PyPI Trusted Publisher for the `idorsia` repository, `release.yml` workflow
 and `pypi` environment before pushing release tags. Runtime CADDForge
-dependencies must already be available publicly; publish core first,
-and publish docking/descriptors before MD.
+dependencies must already be available publicly; publish core and GUI before
+FEP/docking, and publish docking/descriptors before MD.
