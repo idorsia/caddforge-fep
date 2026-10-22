@@ -2,27 +2,36 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from copy import deepcopy
 import errno
 import json
 import logging
+import os
 import shutil
-import subprocess
 import time
-from datetime import datetime, timezone
+from collections.abc import Mapping
+from copy import deepcopy
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from pydantic import Field, field_validator, model_validator
-
 from caddforge.config import BaseConfig
+from caddforge.core.execution import default_run_directory
 from caddforge.core.job import Job, JobStatus
 from caddforge.core.job_registry import record_job, update_status
+from caddforge.core.reporting import (
+    current_reporter,
+    report_stage,
+    reported_workflow,
+)
 from caddforge.core.result import Result
-from caddforge.core.runtime_context import RuntimeContext, context_from_job, invoke_with_optional_context
+from caddforge.core.runtime_context import (
+    RuntimeContext,
+    context_from_job,
+    invoke_with_optional_context,
+)
 from caddforge.core.workflow import Workflow
+from pydantic import Field, field_validator, model_validator
 
 from .defaults import (
     DEFAULT_PROTOCOL_REPEATS,
@@ -154,8 +163,7 @@ class OpenfeAbfeWorkflow(Workflow):
     def _default_run_directory(self, job_id: str) -> Path:
         if self.config.run_directory:
             return Path(self.config.run_directory)
-        date_folder = datetime.now().astimezone().date().isoformat()
-        return Path("runs") / date_folder / job_id
+        return default_run_directory(Path("runs"), job_id)
 
     def prepare_job(self) -> Job:
         job_id = uuid4().hex
@@ -188,20 +196,14 @@ class OpenfeAbfeWorkflow(Workflow):
         )
 
     def _configure_logging(self, run_dir: Path) -> None:
-        log_path = run_dir / "stdout.log"
-        handler = logging.FileHandler(log_path, mode="w", encoding="utf-8")
-        formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
-        handler.setFormatter(formatter)
+        reporter = current_reporter()
+        if reporter is not None:
+            reporter.attach_logger("cadd_fep")
 
-        tool_logger = logging.getLogger("cadd_fep.openfe_abfe")
-        tool_logger.setLevel(logging.INFO)
-        tool_logger.handlers.clear()
-        tool_logger.addHandler(handler)
-        tool_logger.propagate = False
 
     def _fix_pdb(self, input_path: Path, output_path: Path) -> None:
-        from pdbfixer import PDBFixer
         from openmm.app import PDBFile
+        from pdbfixer import PDBFixer
 
         fixer = PDBFixer(filename=str(input_path))
         fixer.findMissingResidues()
@@ -294,7 +296,9 @@ class OpenfeAbfeWorkflow(Workflow):
     def _sync_work_dir_to_run_dir(self, *, work_run_dir: Path, run_dir: Path) -> None:
         if work_run_dir.resolve() == run_dir.resolve():
             return
-        self._sync_tree_without_metadata(work_run_dir, run_dir)
+        from caddforge.core.artifact_sync import publish_closed_tree
+        if not publish_closed_tree(work_run_dir, run_dir).complete:
+            raise OSError(f"ABFE output publication incomplete; retained {work_run_dir}")
 
     def _sync_tree_without_metadata(self, source_dir: Path, target_dir: Path) -> None:
         if not source_dir.exists():
@@ -371,11 +375,13 @@ class OpenfeAbfeWorkflow(Workflow):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, target)
 
+    @reported_workflow(__name__.split(".")[0])
     def run(self, job: Job, context: RuntimeContext | None = None) -> Result:
         run_dir = (job.run_directory or self._default_run_directory(job.id)).resolve()
         context = context or context_from_job(job)
         run_dir.mkdir(parents=True, exist_ok=True)
         self._configure_logging(run_dir)
+        report_stage("preparation", summary="Preparing and validating ABFE inputs")
         results_dir = run_dir / "results"
         results_dir.mkdir(parents=True, exist_ok=True)
         work_run_dir = invoke_with_optional_context(
@@ -402,14 +408,17 @@ class OpenfeAbfeWorkflow(Workflow):
         error: Exception | None = None
 
         try:
+            report_stage("preparation", summary="Preparing and validating ABFE inputs")
             if work_run_dir != run_dir:
                 logger.info("Using scratch work directory: %s", work_run_dir)
             import openfe
-            from openfe.protocols.openmm_utils.omm_settings import OpenFFPartialChargeSettings
+            from openfe.protocols.openmm_afe import AbsoluteBindingProtocol
             from openfe.protocols.openmm_utils.charge_generation import (
                 bulk_assign_partial_charges,
             )
-            from openfe.protocols.openmm_afe import AbsoluteBindingProtocol
+            from openfe.protocols.openmm_utils.omm_settings import (
+                OpenFFPartialChargeSettings,
+            )
             from openff.units import unit
         except ModuleNotFoundError as exc:
             raise RuntimeError(
@@ -439,6 +448,7 @@ class OpenfeAbfeWorkflow(Workflow):
                 partial_charge_method=self.config.partial_charge_method,
                 off_toolkit_backend=self.config.off_toolkit_backend,
             )
+            report_stage("charges", summary="Assigning ligand partial charges")
             ligands = bulk_assign_partial_charges(
                 molecules=ligands,
                 overwrite=self.config.overwrite_charges,
@@ -457,6 +467,7 @@ class OpenfeAbfeWorkflow(Workflow):
             )
             system_b = openfe.ChemicalSystem({"protein": protein, "solvent": solvent})
 
+            report_stage("protocol-preparation", summary="Preparing OpenFE protocol settings")
             settings = AbsoluteBindingProtocol.default_settings()
             settings.restraint_settings.host_min_distance = self.config.host_min_distance_nm * unit.nanometer  # type: ignore[attr-defined]
             settings.restraint_settings.host_max_distance = self.config.host_max_distance_nm * unit.nanometer  # type: ignore[attr-defined]
@@ -501,6 +512,7 @@ class OpenfeAbfeWorkflow(Workflow):
             quickrun_workdir = None
 
             if self.config.run_quickrun:
+                report_stage("quickrun", summary="Running OpenFE; validated engine counters are unavailable")
                 public_quickrun_workdir = (
                     self.config.quickrun_workdir or (run_dir / "openfe_run")
                 ).resolve()
@@ -537,18 +549,37 @@ class OpenfeAbfeWorkflow(Workflow):
                 if work_run_dir != run_dir:
                     work_quickrun_stdout = (work_results_dir / "openfe_stdout.log").resolve()
                     work_quickrun_stderr = (work_results_dir / "openfe_stderr.log").resolve()
-                with work_quickrun_stdout.open("w", encoding="utf-8") as out, work_quickrun_stderr.open(
-                    "w", encoding="utf-8"
-                ) as err:
-                    result = subprocess.run(
-                        cmd,
-                        cwd=work_run_dir,
-                        stdout=out,
-                        stderr=err,
-                        text=True,
-                    )
+                reporter = current_reporter()
+                reporter.register_log(quickrun_stdout, label="OpenFE output", source=work_quickrun_stdout)
+                reporter.register_log(quickrun_stderr, label="OpenFE errors", stream="stderr", source=work_quickrun_stderr)
+                from caddforge.core.engine_progress import EngineProgressReader
+                from caddforge.core.processes import run_streaming
+
+                from .progress import INTERVAL_ENV, INVOCATION_ENV, PATH_ENV, observed_command
+
+                observed, reason = observed_command(cmd, cwd=work_run_dir)
+                options = {}
+                if reason is None:
+                    invocation = uuid4().hex
+                    telemetry = work_results_dir / f"openfe-engine-{invocation}.jsonl"
+                    reader = EngineProgressReader(telemetry, invocation, reporter)
+                    options = {
+                        "on_poll": reader.poll,
+                        "env": {
+                            **os.environ,
+                            PATH_ENV: str(telemetry.resolve()),
+                            INVOCATION_ENV: invocation,
+                            INTERVAL_ENV: str(self.config.progress_update_interval_seconds),
+                        },
+                    }
+                else:
+                    logger.warning("OpenFE ETA unavailable: %s", reason)
+                    report_stage("quickrun", summary="Running unchanged OpenFE quickrun", eta_unavailable_reason=reason)
+                result = run_streaming(observed, cwd=work_run_dir, stdout_path=work_quickrun_stdout,
+                                       stderr_path=work_quickrun_stderr, **options)
                 quickrun_returncode = result.returncode
 
+            report_stage("publication", summary="Publishing ABFE results and engine logs")
             status = (
                 JobStatus.COMPLETED
                 if not self.config.run_quickrun or quickrun_returncode == 0
@@ -602,7 +633,15 @@ class OpenfeAbfeWorkflow(Workflow):
         finally:
             try:
                 self._sync_work_dir_to_run_dir(work_run_dir=work_run_dir, run_dir=run_dir)
-            finally:
+                reporter = current_reporter()
+                if reporter is not None and not reporter.flush():
+                    raise OSError("ABFE live logs remain unsynchronized")
+            except Exception as publication_error:
+                context.retain_scratch(f"ABFE outputs or logs remain in {work_run_dir}")
+                if error is not None:
+                    raise error from publication_error
+                raise
+            else:
                 if work_run_dir != run_dir and work_run_dir.exists():
                     shutil.rmtree(work_run_dir, ignore_errors=True)
 

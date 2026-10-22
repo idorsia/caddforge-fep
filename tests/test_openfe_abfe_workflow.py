@@ -151,7 +151,7 @@ def test_quickrun_uses_dedicated_openfe_results_filename(tmp_path, monkeypatch) 
 
     captured: dict[str, object] = {}
 
-    def fake_run(cmd, cwd, stdout, stderr, text):
+    def fake_run(cmd, cwd, stdout, stderr, text, check=False):
         captured["cmd"] = cmd
         captured["cwd"] = cwd
         captured["text"] = text
@@ -159,7 +159,7 @@ def test_quickrun_uses_dedicated_openfe_results_filename(tmp_path, monkeypatch) 
         assert stderr.writable()
         return SimpleNamespace(returncode=0)
 
-    monkeypatch.setattr(workflow_module.subprocess, "run", fake_run)
+    monkeypatch.setattr("caddforge.core.processes.subprocess.run", fake_run)
     monkeypatch.setattr(
         OpenfeAbfeWorkflow, "_validate_protein_pdb", lambda self, path, forcefields: None
     )
@@ -186,6 +186,21 @@ def test_quickrun_uses_dedicated_openfe_results_filename(tmp_path, monkeypatch) 
     )
 
     result = workflow.run(job)
+    from caddforge.core.reporting import read_progress
+    from caddforge.core.job_logs import iter_job_log_sources
+    assert read_progress(job)["schema_version"] == 2
+    assert any(source.stream == "activity" for source in iter_job_log_sources(job))
+    assert "stage=" in (Path(job.run_directory) / "worker.log").read_text()
+    from contextlib import redirect_stdout
+    from io import StringIO
+    from caddforge.cli import main
+    monkeypatch.setattr(main, "get_job", lambda identifier: job)
+    output = StringIO()
+    with redirect_stdout(output):
+        main.logs(job.id, follow=False)
+    assert "stage=" in output.getvalue()
+
+
 
     expected_output = (run_dir / "results" / "openfe_results.json").resolve()
     command = captured["cmd"]
@@ -197,6 +212,61 @@ def test_quickrun_uses_dedicated_openfe_results_filename(tmp_path, monkeypatch) 
     assert result.status == JobStatus.COMPLETED
     assert result.paths["results_json"] == expected_output
     assert result.extra["quickrun_output"] == str(expected_output)
+
+
+def test_observed_quickrun_publishes_live_eta_without_changing_outputs(tmp_path, monkeypatch):
+    from cadd_fep.openfe_abfe import progress
+    from caddforge.core.engine_progress import EngineTelemetry
+    from caddforge.core.reporting import read_progress
+
+    _install_openfe_stubs(monkeypatch)
+    monkeypatch.setattr(workflow_module, "update_status", lambda *args, **kwargs: None)
+    monkeypatch.setattr(OpenfeAbfeWorkflow, "_validate_protein_pdb", lambda *args: None)
+    monkeypatch.setattr(OpenfeAbfeWorkflow, "_load_ligands", lambda self: [object()])
+    monkeypatch.setattr(OpenfeAbfeWorkflow, "_ensure_neutral", lambda *args: None)
+    ligand = tmp_path / "ligand.sdf"
+    protein = tmp_path / "protein.pdb"
+    ligand.write_text("ligand")
+    protein.write_text("protein")
+    config = OpenfeAbfeConfig(
+        ligand_sdf=ligand, protein_pdb=protein, run_directory=tmp_path / "run",
+        quickrun_extra_args=["--n-protocol-retries", "2"],
+    )
+    workflow = OpenfeAbfeWorkflow(config)
+    job = Job(id="observed-abfe", tool_name=workflow.tool_name, backend="local",
+              run_directory=config.run_directory)
+    original_commands = []
+
+    def qualify(command, *, cwd):
+        original_commands.append(command)
+        return [sys.executable, "-c", "pass", *command[1:]], None
+
+    def run(command, *, cwd, stdout_path, stderr_path, env, on_poll):
+        assert command[3:] == original_commands[0][1:]
+        assert command[-2:] == config.quickrun_extra_args
+        assert env[progress.INTERVAL_ENV] == str(config.progress_update_interval_seconds)
+        writer = EngineTelemetry(Path(env[progress.PATH_ENV]), env[progress.INVOCATION_ENV])
+        writer.emit(force=True, kind="sample", stage_id="solvent/repeat-1/production",
+                    stage="Solvent · repeat 1/3 · production", current=50, total=100,
+                    initial=0, elapsed_seconds=5, unit="iterations")
+        on_poll()
+        snapshot = read_progress(job)
+        assert snapshot["stage"] == "Solvent · repeat 1/3 · production"
+        assert snapshot["percent"] == 50
+        assert snapshot["eta_seconds"] == 5
+        stdout_path.write_text("OpenFE native output\n")
+        stderr_path.write_text("")
+        output = Path(command[command.index("-o") + 1])
+        output.write_text("{}")
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(progress, "observed_command", qualify)
+    monkeypatch.setattr("caddforge.core.processes.run_streaming", run)
+    result = workflow.run(job)
+    assert len(original_commands) == 1
+    assert result.status == JobStatus.COMPLETED
+    assert result.paths["results_json"] == (config.run_directory / "results/openfe_results.json").resolve()
+    assert result.paths["quickrun_stdout"].read_text() == "OpenFE native output\n"
 
 
 def test_resolve_work_run_dir_local_backend_uses_run_dir(tmp_path) -> None:
@@ -276,7 +346,7 @@ def test_run_slurm_mode_copies_back_results_and_cleans_scratch(tmp_path, monkeyp
 
     captured: dict[str, object] = {}
 
-    def fake_run(cmd, cwd, stdout, stderr, text):
+    def fake_run(cmd, cwd, stdout, stderr, text, check=False):
         captured["cmd"] = cmd
         captured["cwd"] = cwd
         work_output = Path(cmd[cmd.index("-o") + 1])
@@ -293,7 +363,7 @@ def test_run_slurm_mode_copies_back_results_and_cleans_scratch(tmp_path, monkeyp
         stderr.write("openfe stderr\n")
         return SimpleNamespace(returncode=0)
 
-    monkeypatch.setattr(workflow_module.subprocess, "run", fake_run)
+    monkeypatch.setattr("caddforge.core.processes.subprocess.run", fake_run)
 
     ligand_sdf = tmp_path / "ligand.sdf"
     protein_pdb = tmp_path / "protein.pdb"
@@ -348,7 +418,7 @@ def test_run_fails_on_protein_validation_before_loading_ligands(tmp_path, monkey
 
     monkeypatch.setattr(OpenfeAbfeWorkflow, "_validate_protein_pdb", fail_validation)
     monkeypatch.setattr(OpenfeAbfeWorkflow, "_load_ligands", fail_if_reached)
-    monkeypatch.setattr(workflow_module.subprocess, "run", fail_quickrun)
+    monkeypatch.setattr("caddforge.core.processes.subprocess.run", fail_quickrun)
 
     ligand_sdf = tmp_path / "ligand.sdf"
     protein_pdb = tmp_path / "protein.pdb"
@@ -394,11 +464,11 @@ def test_run_uses_configured_forcefields_for_protein_validation(tmp_path, monkey
         captured["path"] = path
         captured["forcefields"] = forcefields
 
-    def fake_run(cmd, cwd, stdout, stderr, text):
+    def fake_run(cmd, cwd, stdout, stderr, text, check=False):
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(OpenfeAbfeWorkflow, "_validate_protein_pdb", capture_validation)
-    monkeypatch.setattr(workflow_module.subprocess, "run", fake_run)
+    monkeypatch.setattr("caddforge.core.processes.subprocess.run", fake_run)
 
     ligand_sdf = tmp_path / "ligand.sdf"
     protein_pdb = tmp_path / "protein.pdb"
@@ -429,3 +499,27 @@ def test_run_uses_configured_forcefields_for_protein_validation(tmp_path, monkey
     assert result.status == JobStatus.COMPLETED
     assert captured["path"] == protein_pdb
     assert captured["forcefields"] == configured_forcefields
+
+
+def test_failed_final_publication_preserves_abfe_scratch(tmp_path, monkeypatch):
+    from caddforge.core.runtime_context import context_from_job
+    import pytest
+    _install_openfe_stubs(monkeypatch)
+    ligand, protein = tmp_path / "ligand.sdf", tmp_path / "protein.pdb"
+    ligand.write_text("ligand"); protein.write_text("protein")
+    config = OpenfeAbfeConfig(ligand_sdf=ligand, protein_pdb=protein,
+                             run_directory=tmp_path / "job", registry_path=tmp_path / "registry.sqlite",
+                             run_quickrun=False)
+    workflow = OpenfeAbfeWorkflow(config)
+    monkeypatch.setattr(workflow, "_validate_protein_pdb", lambda *args: None)
+    monkeypatch.setattr(workflow, "_load_ligands", lambda: [object()])
+    monkeypatch.setattr(workflow, "_ensure_neutral", lambda mol: None)
+    monkeypatch.setattr(workflow, "_sync_work_dir_to_run_dir", lambda **kwargs: (_ for _ in ()).throw(OSError("share remains offline")))
+    job = workflow.prepare_job()
+    context = context_from_job(job, allocated_runtime=True, scratch_dir=tmp_path / "scratch")
+    work = workflow._resolve_work_run_dir(Path(job.run_directory), job.id, context)
+    with pytest.raises(OSError, match="share remains offline"):
+        workflow.run(job, context)
+    assert work.is_dir()
+    assert list(work.rglob("*.json"))
+    assert (context.scratch_dir / ".caddforge-retain").is_file()
