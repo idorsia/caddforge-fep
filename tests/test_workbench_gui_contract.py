@@ -1,0 +1,131 @@
+"""Scientific adapters normalize declared artifacts without executing OpenFE."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+from cadd_fep.gui_extension import abfe_workbench_analysis, rbfe_workbench_analysis
+from caddforge.core.job import Job, JobStatus
+from caddforge.core.result import Result
+
+
+def test_abfe_reads_only_authoritative_top_level_estimate(tmp_path):
+    path = tmp_path / "openfe.json"
+    path.write_text(
+        json.dumps(
+            {
+                "estimate": {"magnitude": -7.25, "unit": "kcal/mol"},
+                "uncertainty": {"magnitude": 0.12, "unit": "kcal/mol"},
+                "leg": {"estimate": -100},
+            }
+        )
+    )
+    job = Job(
+        id="abfe", tool_name="openfe-abfe", backend="local", run_directory=tmp_path
+    )
+    result = Result(
+        job_id=job.id,
+        tool_name=job.tool_name,
+        status=JobStatus.COMPLETED,
+        paths={"results_json": path},
+    )
+    metrics = abfe_workbench_analysis(job, result)["metrics"]
+    assert metrics["Binding free energy"] == "-7.25 kcal/mol"
+    path.write_text(json.dumps({"leg": {"estimate": -100}}))
+    assert "Binding free energy" not in abfe_workbench_analysis(job, result)["metrics"]
+
+
+def test_rbfe_shows_only_committed_edge_values(tmp_path, monkeypatch):
+    network_path = tmp_path / "network.json"
+    network_path.write_text("{}")
+    nodes = [
+        SimpleNamespace(ligand_id=name, canonical_smiles="CC", formal_charge=0)
+        for name in ("a", "b")
+    ]
+    edge = SimpleNamespace(
+        edge_id="a-b",
+        source_id="a",
+        target_id="b",
+        edge_kind="manual",
+        scores={"similarity": 0.8},
+    )
+    monkeypatch.setattr(
+        "cadd_fep.gui_extension.load_network",
+        lambda path: SimpleNamespace(nodes=nodes, edges=[edge]),
+    )
+    records = tmp_path / "records"
+    record = records / "fingerprint"
+    record.mkdir(parents=True)
+    (record / "record.json").write_text(
+        json.dumps({"edge_id": "a-b", "status": "completed"})
+    )
+    (record / "openfe_results.json").write_text(
+        json.dumps(
+            {
+                "estimate": {"magnitude": -1.23, "unit": "kcal/mol"},
+                "uncertainty": {"magnitude": 0.12, "unit": "kcal/mol"},
+            }
+        )
+    )
+    marker = record / "completed.marker"
+    marker.touch()
+    job = Job(
+        id="rbfe",
+        tool_name="openfe-rbfe-septop",
+        backend="local",
+        run_directory=tmp_path,
+    )
+    result = Result(
+        job_id=job.id,
+        tool_name=job.tool_name,
+        status=JobStatus.COMPLETED,
+        paths={"network_json": network_path, "edge_records": records},
+    )
+    payload = rbfe_workbench_analysis(job, result)
+    assert (
+        payload["network"]["edges"][0]["result_label"]
+        == "ddG=-1.23 kcal/mol+/-0.12 kcal/mol"
+    )
+    marker.unlink()
+    assert (
+        rbfe_workbench_analysis(job, result)["network"]["edges"][0]["result_label"]
+        is None
+    )
+
+
+def test_rbfe_edge_worker_uses_live_core_reporting_and_cli_logs(tmp_path, monkeypatch, capsys):
+    from caddforge.cli import main
+    from caddforge.core.lifecycle import execute_job
+    from caddforge.core.runtime_context import context_from_job
+    from caddforge.core.reporting import read_progress
+    from cadd_fep.openfe_rbfe_septop.workflow import EdgeQuickrun, OpenfeRbfeSeptopConfig
+    ligand, protein, transformation = (tmp_path / name for name in ("ligand.sdf", "protein.pdb", "transform.json"))
+    for path in (ligand, protein, transformation):
+        path.write_text("{}")
+    root = tmp_path / "edges" / "edge-1"
+    config = OpenfeRbfeSeptopConfig(ligand_sdf=ligand, protein_pdb=protein, registry_path=tmp_path / "registry.sqlite")
+    job = Job("edge-job", "openfe-rbfe-septop", backend="local", run_directory=root)
+    context = context_from_job(job, allocated_runtime=True, scratch_dir=tmp_path / "scratch")
+    item = {"edge_id": "edge-1", "edge_run_dir": str(root), "edge_record_dir": str(tmp_path / "records/edge-1"), "transformation_json": str(transformation)}
+    def fake_run(command, *, cwd, stdout, stderr, text, check=False):
+        stdout.write("OpenFE live output\n"); stdout.flush()
+        stderr.write("OpenFE diagnostic\n"); stderr.flush()
+        Path(command[command.index("-o") + 1]).write_text('{"estimate": -1}')
+        # The engine is still active; a synchronous flush models a timer tick.
+        from caddforge.core.reporting import current_reporter
+        reporter = current_reporter()
+        assert reporter.flush()
+        assert (root / "results/openfe_stdout.log").read_text() == "OpenFE live output\n"
+        assert read_progress(job)["eta_seconds"] is None
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr("caddforge.core.processes.subprocess.run", fake_run)
+    result = execute_job(job, EdgeQuickrun(config, item), context, registry_path=config.registry_path)
+    assert result.status == JobStatus.COMPLETED
+    assert (tmp_path / "records/edge-1/completed.marker").is_file()
+    assert read_progress(job)["schema_version"] == 2
+    monkeypatch.setattr(main, "get_job", lambda identifier: job)
+    main.logs(job.id, follow=False)
+    logs = capsys.readouterr().out
+    assert "OpenFE live output" in logs and "OpenFE diagnostic" in logs and "stage=" in logs

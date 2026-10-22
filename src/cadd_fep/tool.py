@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from caddforge.core import ArtifactKind, InputCompressionPolicy, InputPort, ToolPlugin
+from caddforge.core import ArtifactKind, InputCompressionPolicy, InputPort, OutputPort, ToolPlugin
 
 from .openfe_abfe.workflow import OpenfeAbfeConfig, OpenfeAbfeWorkflow
 from .openfe_rbfe_septop.workflow import OpenfeRbfeSeptopConfig, OpenfeRbfeSeptopWorkflow
@@ -17,6 +17,11 @@ class OpenfeAbfeTool(ToolPlugin):
     input_ports = (
         InputPort("ligand", ArtifactKind.MOLECULE_COLLECTION, "ligand_sdf"),
         InputPort("protein", ArtifactKind.PROTEIN_STRUCTURE, "protein_pdb"),
+    )
+
+    output_ports = (
+        OutputPort("transformation", ArtifactKind.FILE, "transformation_json"),
+        OutputPort("results", ArtifactKind.FILE, "results_json", required=False),
     )
 
 
@@ -65,4 +70,11 @@ class OpenfeRbfeSeptopTool(ToolPlugin):
             required=False,
             runtime_selector="complexes[].protein_pdb",
         ),
+    )
+
+    output_ports = (
+        OutputPort("network", ArtifactKind.FILE, "network_json", required=False),
+        OutputPort("network_bundle", ArtifactKind.FILE, "network_bundle", required=False),
+        OutputPort("transformations", ArtifactKind.FILE, "transformation_manifest"),
+        OutputPort("edge_records", ArtifactKind.DIRECTORY, "edge_records", required=False),
     )

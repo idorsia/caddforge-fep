@@ -23,10 +23,14 @@ class _DummySlurmBackend:
     def __init__(self) -> None:
         self.commands: list[tuple[object, list[str]]] = []
         self.submitted: list[object] = []
+        self.workers = []
 
     def submit(self, job, run_callable):
         self.submitted.append(job)
-        run_callable(job)
+        if job.metadata.get("job_kind") == "edge":
+            self.workers.append(run_callable)
+        else:
+            run_callable(job)
         return SimpleNamespace(slurm_job_id=f"slurm-{job.id}")
 
     def submit_shell_commands(self, job, commands):
@@ -153,10 +157,11 @@ def test_submit_prepared_job_fans_out_slurm_edge_jobs(tmp_path: Path, monkeypatc
     job.backend = "slurm"
     workflow.run_submission_job(job)
 
-    assert len(fake_backend.commands) == 2
-    submitted_command = fake_backend.commands[0][1][0]
-    assert submitted_command.startswith("bash ")
-    assert submitted_command.endswith("/edge_job.sh'")
+    from cadd_fep.openfe_rbfe_septop.workflow import EdgeQuickrun
+    assert len(fake_backend.workers) == 2
+    assert not fake_backend.commands
+    assert all(isinstance(worker, EdgeQuickrun) for worker in fake_backend.workers)
+    assert len(job.metadata["child_run_directories"]) == 2
     assert job.status == JobStatus.COMPLETED
     result_payload = json.loads((Path(job.run_directory) / "results" / "result_record.json").read_text())
     assert result_payload["metrics"]["submitted_edges"] == 2

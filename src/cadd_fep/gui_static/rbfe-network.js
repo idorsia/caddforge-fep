@@ -443,7 +443,10 @@ const enforceMinimumNodeSpacing = (network, minSpacing = 250) => {
   });
 };
 
-const buildCanvasEditor = () => {
+const buildCanvasEditor = (options = {}) => {
+  const controller = new AbortController();
+  const request = options.request || fetchJson;
+  let signature = "", history = [], future = [], recordHistory = true, dragRecorded = false;
   const root = document.createElement("div");
   root.style.display = "grid";
   root.style.gap = "0.9rem";
@@ -459,6 +462,9 @@ const buildCanvasEditor = () => {
   const fitButton = makeButton("Fit");
   const createEdgeButton = makeButton("Create Edge");
   const deleteEdgeButton = makeButton("Delete Edge");
+  const undoButton = makeButton("Undo");
+  const redoButton = makeButton("Redo");
+  if (options.hostManaged) toolbar.append(undoButton, redoButton);
   const saveButton = makeButton("Save Network", "primary");
   const savePathInput = input("text", "/path/to/ligand_network.json");
   savePathInput.style.minWidth = "24rem";
@@ -468,7 +474,7 @@ const buildCanvasEditor = () => {
   toolbar.appendChild(fitButton);
   toolbar.appendChild(createEdgeButton);
   toolbar.appendChild(deleteEdgeButton);
-  toolbar.appendChild(textNode("span", "Save path:"));
+  if (!options.hostManaged) toolbar.appendChild(textNode("span", "Save path:"));
   toolbar.appendChild(savePathInput);
   toolbar.appendChild(saveButton);
 
@@ -593,6 +599,7 @@ const buildCanvasEditor = () => {
   };
 
   const setNetwork = (payload) => {
+    history = []; future = []; signature = "";
     state.network = payload?.network || null;
     enforceMinimumNodeSpacing(state.network);
     state.savedPath = payload?.saved_path || null;
@@ -608,6 +615,7 @@ const buildCanvasEditor = () => {
     summaryBody.textContent =
       payload?.summary_text || buildSummaryText(state.network) || "No network summary available.";
     render();
+    requestAnimationFrame(() => { if(!controller.signal.aborted) fitButton.click(); });
   };
 
   const getNetwork = () => state.network;
@@ -708,7 +716,7 @@ const buildCanvasEditor = () => {
     }
     const targetId = compound.best_candidate.ligand_id;
     setStatus(actionStatus, `Creating manual edge ${compound.ligand_id} to ${targetId}...`);
-    const payload = await fetchJson("/openfe-rbfe-septop/network/score-edge", {
+    const payload = await request("/openfe-rbfe-septop/network/score-edge", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -866,6 +874,8 @@ const buildCanvasEditor = () => {
         const node = state.network?.nodes?.find((item) => item.ligand_id === nodeId);
         if (!node) return;
         const card = document.createElement("div");
+      card.tabIndex = 0; card.setAttribute("role", "button"); card.setAttribute("aria-label", `Select ligand ${node.ligand_id}`);
+      card.addEventListener("keydown", event => { if(event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelection({nodeId:node.ligand_id, additive:event.ctrlKey || event.metaKey || state.selectedNodeIds.length === 1}); } });
         card.style.display = "grid";
         card.style.gap = "0.2rem";
         card.style.border = "1px solid var(--border, #e2e8f0)";
@@ -937,6 +947,17 @@ const buildCanvasEditor = () => {
   };
 
   const render = () => {
+    if (state.network) {
+      const next = JSON.stringify(state.network);
+      if (signature !== next) {
+        if (recordHistory && signature && (interaction?.type !== "drag-node" || !dragRecorded)) {
+          history.push(JSON.parse(signature)); history = history.slice(-50); future = [];
+          if (interaction?.type === "drag-node") dragRecorded = true;
+        }
+        signature = next; options.onChange?.(state.network);
+      }
+      undoButton.disabled = !history.length; redoButton.disabled = !future.length;
+    }
     applyTransform();
     nodeLayer.replaceChildren();
     edgeLayer.replaceChildren();
@@ -1010,6 +1031,8 @@ const buildCanvasEditor = () => {
 
     state.network.nodes.forEach((node) => {
       const card = document.createElement("div");
+      card.tabIndex = 0; card.setAttribute("role", "button"); card.setAttribute("aria-label", `Select ligand ${node.ligand_id}`);
+      card.addEventListener("keydown", event => { if(event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelection({nodeId:node.ligand_id, additive:event.ctrlKey || event.metaKey || state.selectedNodeIds.length === 1}); } });
       card.style.position = "absolute";
       card.style.left = `${Number(node.layout_x)}px`;
       card.style.top = `${Number(node.layout_y)}px`;
@@ -1081,7 +1104,7 @@ const buildCanvasEditor = () => {
       card.appendChild(depiction);
       card.appendChild(meta);
 
-      card.addEventListener("mousedown", (event) => {
+      card.addEventListener("pointerdown", (event) => {
         event.stopPropagation();
         interaction = {
           type: "drag-node",
@@ -1109,7 +1132,7 @@ const buildCanvasEditor = () => {
     summaryBody.textContent = buildSummaryText(state.network);
   };
 
-  viewport.addEventListener("mousedown", (event) => {
+  viewport.addEventListener("pointerdown", (event) => {
     if (
       event.target !== viewport &&
       event.target !== scene &&
@@ -1132,11 +1155,11 @@ const buildCanvasEditor = () => {
   viewport.addEventListener("wheel", (event) => {
     event.preventDefault();
     const delta = event.deltaY < 0 ? 1.1 : 0.9;
-    state.zoom = Math.max(0.35, Math.min(2.5, state.zoom * delta));
+    state.zoom = Math.max(0.1, Math.min(2.5, state.zoom * delta));
     applyTransform();
   });
 
-  document.addEventListener("mousemove", (event) => {
+  document.addEventListener("pointermove", (event) => {
     if (!interaction || !state.network) {
       return;
     }
@@ -1156,27 +1179,33 @@ const buildCanvasEditor = () => {
       node.properties = { ...(node.properties || {}), layout_x: node.layout_x, layout_y: node.layout_y };
       render();
     }
-  });
+  }, { signal: controller.signal });
 
-  document.addEventListener("mouseup", () => {
-    interaction = null;
+  document.addEventListener("pointerup", () => {
+    interaction = null; dragRecorded = false;
     viewport.style.cursor = "grab";
-  });
+  }, { signal: controller.signal });
 
   zoomInButton.onclick = () => {
     state.zoom = Math.min(2.5, state.zoom * 1.1);
     applyTransform();
   };
   zoomOutButton.onclick = () => {
-    state.zoom = Math.max(0.35, state.zoom * 0.9);
+    state.zoom = Math.max(0.1, state.zoom * 0.9);
     applyTransform();
   };
   fitButton.onclick = () => {
-    state.panX = 120;
-    state.panY = 80;
-    state.zoom = 1;
+    if (!state.network?.nodes.length) return;
+    const xs = state.network.nodes.map(n => Number(n.layout_x)), ys = state.network.nodes.map(n => Number(n.layout_y));
+    const minX = Math.min(...xs) - 170, maxX = Math.max(...xs) + 170;
+    const minY = Math.min(...ys) - 120, maxY = Math.max(...ys) + 120;
+    state.zoom = Math.max(0.1, Math.min(1.5, viewport.clientWidth / (maxX-minX), viewport.clientHeight / (maxY-minY)) * 0.9);
+    state.panX = (viewport.clientWidth - (maxX-minX)*state.zoom)/2 - minX*state.zoom;
+    state.panY = (viewport.clientHeight - (maxY-minY)*state.zoom)/2 - minY*state.zoom;
     applyTransform();
   };
+  undoButton.onclick = () => { if(!history.length) return; future.push(JSON.parse(signature)); state.network=history.pop(); recordHistory=false; render(); recordHistory=true; };
+  redoButton.onclick = () => { if(!future.length) return; history.push(JSON.parse(signature)); state.network=future.pop(); recordHistory=false; render(); recordHistory=true; };
 
   createEdgeButton.onclick = async () => {
     try {
@@ -1184,7 +1213,7 @@ const buildCanvasEditor = () => {
         throw new Error("Select exactly two ligand nodes.");
       }
       setStatus(actionStatus, "Calculating edge scores...");
-      const payload = await fetchJson("/openfe-rbfe-septop/network/score-edge", {
+      const payload = await request("/openfe-rbfe-septop/network/score-edge", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1219,7 +1248,7 @@ const buildCanvasEditor = () => {
         throw new Error("No network is loaded.");
       }
       setStatus(actionStatus, "Saving network...");
-      const payload = await fetchJson("/openfe-rbfe-septop/network/save", {
+      const payload = await request("/openfe-rbfe-septop/network/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1236,9 +1265,19 @@ const buildCanvasEditor = () => {
     }
   };
 
+  if (options.hostManaged) {
+    saveButton.remove(); savePathInput.remove();
+    root.className = "rbfe-canvas-editor"; toolbar.className = "rbfe-canvas-toolbar";
+    viewport.className = "rbfe-network-canvas"; viewport.style.height = "520px"; viewport.style.touchAction = "none";
+    detailsGrid.className = "rbfe-network-details"; detailsGrid.style.display = "block";
+    const layout = document.createElement("div"); layout.className = "rbfe-network-layout";
+    layout.append(viewport, detailsGrid); root.replaceChildren(toolbar, actionStatus, layout);
+    emptyState.textContent = "Build from selected inputs or load a network to begin.";
+  }
   render();
 
   return {
+    dispose() { controller.abort(); root.replaceChildren(); },
     root,
     setNetwork,
     getNetwork,

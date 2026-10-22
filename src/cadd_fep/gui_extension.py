@@ -14,12 +14,14 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Request
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 
 from caddforge.core.execution import submit_prepared_workflow_job
 from caddforge.core.runtime_helpers import normalize_registry_path
 from caddforge.gui import (
     GuiNavItem,
     GuiRemoteModule,
+    GuiToolSpec, GuiFieldGroup, GuiResultView, GuiEditorSpec,
 )
 from caddforge_gui.plugin_runtime import (
     decode_path_token,
@@ -33,6 +35,7 @@ from caddforge_gui.plugin_runtime import (
 )
 
 from caddforge.core.job import Job
+from caddforge.core.result import Result
 from caddforge.core.job_registry import get_job, record_job
 
 from .rbfe import (
@@ -789,11 +792,10 @@ def _format_result_number(value: float) -> str:
 
 async def _network_from_shared_inputs(form, staging_dir: Path) -> tuple[RbfeNetworkModel, Path]:
     workflow = await _shared_input_workflow(form, staging_dir)
-    network = workflow._planner().build_network(
-        tool_name=workflow.tool_name,
-        records=workflow._load_ligand_records(),
-        network_mode="create",
-    )
+    def plan():
+        return workflow._planner().build_network(tool_name=workflow.tool_name,
+            records=workflow._load_ligand_records(), network_mode="create")
+    network = await run_in_threadpool(plan)
     return network, staging_dir
 
 
@@ -842,11 +844,10 @@ async def _shared_input_workflow(form, staging_dir: Path) -> OpenfeRbfeSeptopWor
 
 async def _network_from_complex_inputs(form, staging_dir: Path) -> tuple[RbfeNetworkModel, Path]:
     workflow = await _complex_input_workflow(form, staging_dir)
-    network = workflow._planner().build_network(
-        tool_name=workflow.tool_name,
-        records=workflow._load_ligand_records(),
-        network_mode="create",
-    )
+    def plan():
+        return workflow._planner().build_network(tool_name=workflow.tool_name,
+            records=workflow._load_ligand_records(), network_mode="create")
+    network = await run_in_threadpool(plan)
     return network, staging_dir
 
 
@@ -1188,17 +1189,22 @@ def openfe_rbfe_septop_jobs() -> dict[str, Any]:
     return {"items": list_tool_jobs("openfe-rbfe-septop", section="fep")}
 
 
+def _gui_runs_root(request: Request) -> Path:
+    workbench = getattr(request.app.state, "workbench", None)
+    return workbench.state_root / "networks" if workbench is not None else Path("runs")
+
+
 @router.post("/openfe-rbfe-septop/network/build")
 async def openfe_rbfe_septop_network_build(request: Request) -> dict[str, Any]:
     """Create or load a ligand network for GUI editing."""
     form = await request.form()
     input_mode = str(form.get("input_mode") or "shared").strip() or "shared"
-    staging_dir = make_staging_dir(runs_root=Path("runs"))
+    staging_dir = make_staging_dir(runs_root=_gui_runs_root(request))
 
     if input_mode == "shared":
         network, _ = await _network_from_shared_inputs(form, staging_dir)
         artifacts = _write_gui_network_to_path(network, staging_dir / "ligand_network.json")
-        return _serialize_network_for_gui(
+        return await run_in_threadpool(_serialize_network_for_gui,
             network,
             saved_path=artifacts["json_path"],
             summary_path=artifacts["summary_path"],
@@ -1207,7 +1213,7 @@ async def openfe_rbfe_septop_network_build(request: Request) -> dict[str, Any]:
     if input_mode == "complexes":
         network, _ = await _network_from_complex_inputs(form, staging_dir)
         artifacts = _write_gui_network_to_path(network, staging_dir / "ligand_network.json")
-        return _serialize_network_for_gui(
+        return await run_in_threadpool(_serialize_network_for_gui,
             network,
             saved_path=artifacts["json_path"],
             summary_path=artifacts["summary_path"],
@@ -1225,7 +1231,7 @@ async def openfe_rbfe_septop_network_build(request: Request) -> dict[str, Any]:
             raise HTTPException(status_code=400, detail="Provide an existing ligand_network.json file.")
         network = load_network(network_path)
         summary_path = _network_summary_path_for(network_path)
-        return _serialize_network_for_gui(
+        return await run_in_threadpool(_serialize_network_for_gui,
             network,
             saved_path=network_path,
             summary_path=summary_path if summary_path.exists() else None,
@@ -1253,7 +1259,7 @@ async def openfe_rbfe_septop_network_build(request: Request) -> dict[str, Any]:
         if loaded_bundle.edge_records_dir is not None:
             edge_records_path = staging_dir / "edge_records"
             _copytree_without_metadata(loaded_bundle.edge_records_dir, edge_records_path)
-        return _serialize_network_for_gui(
+        return await run_in_threadpool(_serialize_network_for_gui,
             loaded_bundle.network,
             saved_path=artifacts["json_path"],
             summary_path=artifacts["summary_path"],
@@ -1298,7 +1304,7 @@ async def openfe_rbfe_septop_network_extend(request: Request) -> dict[str, Any]:
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Invalid network_json: {exc}") from exc
 
-    staging_dir = make_staging_dir(runs_root=Path("runs"))
+    staging_dir = make_staging_dir(runs_root=_gui_runs_root(request))
     if input_mode == "shared":
         workflow = await _shared_input_workflow(form, staging_dir)
     elif input_mode == "complexes":
@@ -1336,7 +1342,7 @@ async def openfe_rbfe_septop_network_extend(request: Request) -> dict[str, Any]:
 
 
 @router.post("/openfe-rbfe-septop/network/save")
-def openfe_rbfe_septop_network_save(payload: dict[str, Any]) -> dict[str, Any]:
+def openfe_rbfe_septop_network_save(payload: dict[str, Any], request: Request) -> dict[str, Any]:
     """Persist an edited ligand network."""
     raw_network = payload.get("network")
     if not isinstance(raw_network, dict):
@@ -1350,7 +1356,7 @@ def openfe_rbfe_septop_network_save(payload: dict[str, Any]) -> dict[str, Any]:
     if target_raw:
         target_path = Path(target_raw).expanduser().resolve()
     else:
-        target_path = make_staging_dir(runs_root=Path("runs")) / "ligand_network.json"
+        target_path = make_staging_dir(runs_root=_gui_runs_root(request)) / "ligand_network.json"
     artifacts = _write_gui_network_to_path(network, _normalized_json_upload_path(target_path, "ligand_network.json"))
     edge_records_path = _resolve_edge_records_dir(str(payload.get("edge_records_path") or ""))
     if edge_records_path is not None:
@@ -1637,7 +1643,6 @@ def openfe_abfe_file(job_id: str, token: str):
         raise HTTPException(status_code=400, detail="Invalid file path.")
     if not target.exists():
         raise HTTPException(status_code=404, detail="File not found.")
-    from fastapi.responses import FileResponse
 
     return FileResponse(target)
 
@@ -1768,9 +1773,83 @@ async def openfe_abfe_run_upload(
     return {"job_id": job.id, "run_directory": str(job.run_directory), "status": job.status.value}
 
 
+def abfe_workbench_analysis(job: Job, result: Result | None) -> dict[str, Any]:
+    """Read only the top-level quickrun estimate, never a nested leg estimate."""
+    source: dict[str, Any] = {"kind": "metrics", "metrics": dict(result.metrics) if result else {}}
+    raw = result.paths.get("results_json") if result else None
+    if raw is None:
+        return source
+    root = Path(job.run_directory).resolve()
+    path = Path(raw).resolve()
+    if root not in path.parents or not path.is_file():
+        source["warnings"] = ["The declared free-energy result artifact is unavailable."]
+        return source
+    payload = json.loads(path.read_text())
+    if not isinstance(payload, dict):
+        return source
+    for key, label in (("estimate", "Binding free energy"), ("uncertainty", "Uncertainty")):
+        parsed = _parse_result_value(payload.get(key))
+        if parsed is not None and not (isinstance(parsed["value"], float) and not math.isfinite(parsed["value"])):
+            source["metrics"][label] = parsed["display"]
+    return source
+
+
+def rbfe_workbench_analysis(job: Job, result: Result | None) -> dict[str, Any]:
+    """Return a bounded topology view from the canonical network artifact."""
+    if result is None or not result.paths.get("network_json"):
+        return {"kind": "metrics"}
+    root = Path(job.run_directory).resolve()
+    path = Path(result.paths["network_json"]).resolve()
+    if root not in path.parents or not path.is_file():
+        return {"kind": "metrics", "warnings": ["The declared network artifact is unavailable."]}
+    network = load_network(path)
+    edge_records = result.paths.get("edge_records")
+    directory = Path(edge_records).resolve() if edge_records else None
+    edge_results = _edge_results_by_id(directory) if directory is not None and root in directory.parents else {}
+    edge_results = {identifier: value for identifier, value in edge_results.items()
+                    if str(value.get("status", "")).lower() == "completed"
+                    and (Path(value["record_dir"]) / "completed.marker").is_file()
+                    and ("estimate" not in value or not isinstance(value["estimate"], float) or math.isfinite(value["estimate"]))}
+    nodes = network.nodes[:500]
+    ids = {node.ligand_id for node in nodes}
+    payload = {"nodes": [{"id": node.ligand_id, "smiles": node.canonical_smiles, "charge": node.formal_charge}
+                         for node in nodes],
+               "edges": [{"id": edge.edge_id, "source": edge.source_id, "target": edge.target_id,
+                          "kind": edge.edge_kind, "scores": edge.scores,
+                          "result_label": edge_results.get(edge.edge_id, {}).get("label"),
+                          "result_status": edge_results.get(edge.edge_id, {}).get("status")}
+                         for edge in network.edges if edge.source_id in ids and edge.target_id in ids][:2000]}
+    return {"kind": "network", "network": payload,
+            "warnings": ["Showing the first 500 ligands; download the full network from Files."] if len(network.nodes) > 500 else []}
+
+
+def _prepare_workbench_network(config: OpenfeRbfeSeptopConfig, job: Job) -> None:
+    """Retain reviewed network inputs in the canonical job before submission."""
+    if config.existing_network_path is not None:
+        config.existing_network_path = _finalize_gui_network_for_job(
+            config.existing_network_path, Path(job.run_directory) / "inputs" / "network"
+        )
+    if config.edge_records_path is not None:
+        destination = Path(job.run_directory) / "inputs" / "edge_records"
+        _copytree_without_metadata(Path(config.edge_records_path), destination)
+        config.edge_records_path = destination.resolve()
+
+
 class FepGuiExtension:
     """GUI extension manifest for the FEP plugin."""
 
+    tools = (
+        GuiToolSpec("fep/openfe-abfe", "OpenFE ABFE", "Estimate absolute binding free energies with OpenFE.",
+                    "Free energy", "layers",
+                    groups=(GuiFieldGroup("Protocol", ("protocol_repeats", "run_quickrun", "partial_charge_method", "settings_overrides")),),
+                    results=(GuiResultView("metrics"),), analysis_adapter=abfe_workbench_analysis),
+        GuiToolSpec("fep/openfe-rbfe-septop", "OpenFE RBFE", "Plan ligand transformations and run relative binding free-energy calculations.",
+                    "Free energy", "network",
+                    groups=(GuiFieldGroup("Protocol", ("operation_mode", "protocol_repeats", "run_quickrun", "partial_charge_method", "settings_overrides")),),
+                    editors=(GuiEditorSpec("network", "Network", "workbench_network.js", config_fields=("existing_network_path",)),),
+                    results=(GuiResultView("network"), GuiResultView("metrics")),
+                    job_preparer=_prepare_workbench_network, analysis_adapter=rbfe_workbench_analysis),
+    )
     plugin_id = "fep"
     display_name = "FEP"
     api_version = "v1"

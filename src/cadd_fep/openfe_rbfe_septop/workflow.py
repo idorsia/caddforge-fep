@@ -6,27 +6,40 @@ import errno
 import hashlib
 import json
 import logging
-from pathlib import Path
 import re
 import shutil
-import subprocess
 import time
+from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, Field, model_validator
-
 from caddforge.config import BaseConfig
 from caddforge.core.compression import smart_open
-from caddforge.core.execution import ShellChildJobSpec, submit_shell_child_jobs
+from caddforge.core.execution import (
+    CallableChildJobSpec,
+    default_run_directory,
+    submit_callable_child_jobs,
+)
 from caddforge.core.filesystem import best_effort_chmod
 from caddforge.core.job import Job, JobStatus
 from caddforge.core.job_registry import record_job, update_status
+from caddforge.core.reporting import (
+    current_reporter,
+    report_advance,
+    report_stage,
+    reported_workflow,
+)
 from caddforge.core.result import Result
-from caddforge.core.runtime_context import RuntimeContext, context_from_job, invoke_with_optional_context
+from caddforge.core.runtime_context import (
+    RuntimeContext,
+    context_from_job,
+    invoke_with_optional_context,
+)
 from caddforge.core.runtime_helpers import normalize_registry_path
 from caddforge.core.workflow import Workflow
+from pydantic import BaseModel, Field, model_validator
 
 from cadd_fep.rbfe import (
     LigandRecord,
@@ -248,8 +261,7 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
     def _default_run_directory(self, job_id: str) -> Path:
         if self.config.run_directory:
             return Path(self.config.run_directory)
-        date_folder = datetime.now().astimezone().date().isoformat()
-        return Path("runs") / date_folder / job_id
+        return default_run_directory(Path("runs"), job_id)
 
     def prepare_job(self) -> Job:
         job_id = uuid4().hex
@@ -280,16 +292,10 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
         )
 
     def _configure_logging(self, run_dir: Path) -> None:
-        log_path = run_dir / "stdout.log"
-        handler = logging.FileHandler(log_path, mode="a", encoding="utf-8")
-        formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
-        handler.setFormatter(formatter)
+        reporter = current_reporter()
+        if reporter is not None:
+            reporter.attach_logger("cadd_fep")
 
-        tool_logger = logging.getLogger("cadd_fep.openfe_rbfe_septop")
-        tool_logger.setLevel(logging.INFO)
-        tool_logger.handlers.clear()
-        tool_logger.addHandler(handler)
-        tool_logger.propagate = False
 
     def _planner(self) -> RbfeNetworkPlanner:
         return RbfeNetworkPlanner(
@@ -302,6 +308,7 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
             )
         )
 
+    @reported_workflow(__name__.split(".")[0])
     def run_submission_job(self, job: Job, context: RuntimeContext | None = None) -> Result:
         """Prepare an RBFE campaign and submit pending edge jobs from a parent job."""
         context = context or context_from_job(job)
@@ -309,6 +316,7 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
         run_dir = Path(job.run_directory or self._default_run_directory(job.id)).resolve()
         self._configure_logging(run_dir)
         logger.info("Preparing SepTop RBFE campaign submission in %s", run_dir)
+        report_stage("campaign-preparation", summary="Preparing network and transformations")
         campaign = self._prepare_campaign(job, run_dir)
         child_jobs = self._submit_edge_jobs(job, campaign)
         reused_edges = campaign.get("reused_edge_manifest", [])
@@ -340,6 +348,7 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
 
         job.status = JobStatus.COMPLETED
         job.finished_at = datetime.now().astimezone()
+        job.metadata["completion_scope"] = "submission"
         job.metadata["child_job_ids"] = [child.id for child in child_jobs]
         job.metadata["planned_edges"] = len(campaign["edge_manifest"])
         job.metadata["reused_edges"] = len(reused_edges)
@@ -352,6 +361,7 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
         )
         return result
 
+    @reported_workflow(__name__.split(".")[0])
     def run(self, job: Job, context: RuntimeContext | None = None) -> Result:
         context = context or context_from_job(job)
         run_dir = Path(job.run_directory or self._default_run_directory(job.id)).resolve()
@@ -372,6 +382,7 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
         )
 
         try:
+            report_stage("campaign-preparation", summary="Preparing network and transformations")
             campaign = self._prepare_campaign(job, run_dir)
             pending_edge_manifest = campaign.get("pending_edge_manifest", campaign["edge_manifest"])
             reused_edge_manifest = campaign.get("reused_edge_manifest", [])
@@ -798,6 +809,8 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
         paths: dict[str, Path] = {
             "transformation_manifest": campaign["manifest_path"],
         }
+        if campaign.get("edge_records_dir") is not None:
+            paths["edge_records"] = campaign["edge_records_dir"]
         if campaign.get("network_json_path") is not None:
             paths["network_json"] = campaign["network_json_path"]
         if campaign.get("summary_path") is not None and Path(campaign["summary_path"]).exists():
@@ -1152,9 +1165,13 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
     ) -> list[dict[str, Any]]:
         try:
             import openfe
-            from openfe.protocols.openmm_utils.omm_settings import OpenFFPartialChargeSettings
-            from openfe.protocols.openmm_utils.charge_generation import bulk_assign_partial_charges
             from openfe.protocols.openmm_septop import SepTopProtocol
+            from openfe.protocols.openmm_utils.charge_generation import (
+                bulk_assign_partial_charges,
+            )
+            from openfe.protocols.openmm_utils.omm_settings import (
+                OpenFFPartialChargeSettings,
+            )
             from openff.units import unit
             from rdkit import Chem
         except ModuleNotFoundError as exc:
@@ -1431,7 +1448,13 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
         context: RuntimeContext,
     ) -> list[dict[str, Any]]:
         results: list[dict[str, Any]] = []
-        for item in edge_manifest:
+        reporter = current_reporter()
+        failed = 0
+        for index, item in enumerate(edge_manifest, 1):
+            if reporter is not None:
+                reporter.tasks({"PENDING": len(edge_manifest) - index, "RUNNING": 1,
+                                "COMPLETED": len(results) - failed, "FAILED": failed}, label="Edges")
+            report_stage(f"edge-{item['edge_id']}/quickrun", summary=f"Running edge {index}/{len(edge_manifest)}; engine counters unavailable")
             edge_dir = Path(item["edge_run_dir"]).resolve()
             result = self._execute_edge_quickrun(
                 transformation_json=Path(item["transformation_json"]).resolve(),
@@ -1441,10 +1464,16 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
             result["edge_id"] = item["edge_id"]
             self._finalize_edge_record(item, result)
             results.append(result)
+            failed += int(result["returncode"] != 0)
+            if reporter is not None:
+                reporter.tasks({"PENDING": len(edge_manifest) - index, "RUNNING": 0,
+                                "COMPLETED": len(results) - failed, "FAILED": failed}, label="Edges")
         return results
 
     def _submit_edge_jobs(self, campaign_job: Job, campaign: dict[str, Any]) -> list[Job]:
-        specs: list[ShellChildJobSpec] = []
+        specs: list[CallableChildJobSpec] = []
+        report_stage("submission", len(campaign.get("pending_edge_manifest", campaign["edge_manifest"])) or None,
+                     unit="edge jobs", summary="Submitting independent edge workers")
         edge_items: list[dict[str, Any]] = []
         for item in campaign.get("pending_edge_manifest", campaign["edge_manifest"]):
             edge_id = item["edge_id"]
@@ -1456,27 +1485,19 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
                 "edge_id": edge_id,
                 "submission_cwd": campaign_job.metadata.get("submission_cwd"),
             }
-            edge_script_path = self._write_edge_shell_script(
-                transformation_json=Path(item["transformation_json"]).resolve(),
-                edge_run_dir=edge_run_dir,
-                edge_record_dir=Path(
-                    item.get("edge_record_dir")
-                    or (edge_run_dir.parent.parent / "results" / "edge_records" / edge_id)
-                ).resolve(),
-            )
-            child_metadata["edge_script"] = str(edge_script_path)
             specs.append(
-                ShellChildJobSpec(
+                CallableChildJobSpec(
                     id=f"{campaign_job.id}-{self._short_job_token(edge_id)}",
                     tool_name=self.tool_name,
                     run_directory=edge_run_dir,
                     metadata=child_metadata,
-                    commands=[f"bash {self._shell_quote(str(edge_script_path))}"],
+                    run=EdgeQuickrun(self.config, dict(item)),
                 )
             )
             edge_items.append(item)
 
-        child_jobs = submit_shell_child_jobs(campaign_job, self.config, specs)
+        child_jobs = submit_callable_child_jobs(campaign_job, self.config, specs)
+        report_advance(len(child_jobs), force=True)
         for item, child_job in zip(edge_items, child_jobs, strict=True):
             item["job_id"] = child_job.id
             backend_job_id = child_job.metadata.get("backend_job_id")
@@ -1579,16 +1600,23 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
             str(quickrun_workdir),
         ]
         cmd.extend(self.config.quickrun_extra_args)
-        with work_stdout_path.open("w", encoding="utf-8") as out, work_stderr_path.open("w", encoding="utf-8") as err:
-            proc = subprocess.run(
-                cmd,
-                cwd=work_edge_dir,
-                stdout=out,
-                stderr=err,
-                text=True,
-            )
+        reporter = current_reporter()
+        if reporter is not None:
+            reporter.register_log(stdout_path, label=f"OpenFE {edge_id} output", source=work_stdout_path)
+            reporter.register_log(stderr_path, label=f"OpenFE {edge_id} errors", stream="stderr", source=work_stderr_path)
+        from caddforge.core.filesystem import copy_verified
+        from caddforge.core.processes import run_streaming
+        staged_transform = work_edge_dir / "transformation.json"
+        if staged_transform.resolve() != transformation_json.resolve():
+            copy_verified(transformation_json, staged_transform)
+            cmd[2] = str(staged_transform)
+        proc = run_streaming(cmd, cwd=work_edge_dir, stdout_path=work_stdout_path, stderr_path=work_stderr_path)
         if work_edge_dir.resolve() != edge_run_dir.resolve():
-            self._sync_tree_without_metadata(work_edge_dir, edge_run_dir)
+            from caddforge.core.artifact_sync import publish_closed_tree
+            report_stage("publication", summary="Publishing closed edge outputs")
+            if not publish_closed_tree(work_edge_dir, edge_run_dir).complete:
+                context.retain_scratch("RBFE edge artifact publication incomplete")
+                raise OSError(f"Edge outputs remain in {work_edge_dir}")
         return {
             "returncode": proc.returncode,
             "results_json": str(results_dir / "openfe_results.json"),
@@ -1670,3 +1698,53 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
     @staticmethod
     def _sanitize_name(value: str) -> str:
         return re.sub(r"[^A-Za-z0-9_.-]+", "_", value)
+
+
+@dataclass
+class EdgeQuickrun:
+    """Serializable scientific edge policy executed by the ordinary core worker."""
+
+    config: OpenfeRbfeSeptopConfig
+    item: dict[str, Any]
+
+    def __call__(self, job: Job, context: RuntimeContext | None = None) -> Result:
+        context = context or context_from_job(job)
+        from caddforge.core.reporting import job_reporting
+
+        with job_reporting(job, context, self.config) as reporter:
+            reporter.attach_logger("cadd_fep")
+            reporter.stage(
+                "quickrun",
+                summary="Running OpenFE edge; validated engine counters unavailable",
+            )
+            workflow = OpenfeRbfeSeptopWorkflow(self.config)
+            result = workflow._execute_edge_quickrun(
+                transformation_json=Path(self.item["transformation_json"]).resolve(),
+                edge_run_dir=Path(job.run_directory).resolve(),
+                context=context,
+            )
+            item = dict(self.item)
+            item.setdefault(
+                "edge_record_dir",
+                str(
+                    Path(job.run_directory).parent.parent
+                    / "results/edge_records"
+                    / item["edge_id"]
+                ),
+            )
+            reporter.stage("publication", summary="Publishing the edge record")
+            workflow._finalize_edge_record(item, result)
+            status = (
+                JobStatus.COMPLETED if result["returncode"] == 0 else JobStatus.FAILED
+            )
+            return Result(
+                job.id,
+                job.tool_name,
+                status,
+                {"return_code": result["returncode"]},
+                {
+                    "results_json": Path(result["results_json"]),
+                    "stdout_log": Path(result["stdout"]),
+                    "stderr_log": Path(result["stderr"]),
+                },
+            )
