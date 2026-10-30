@@ -2,26 +2,28 @@
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
+import importlib.resources as resources
 import json
 import math
-from pathlib import Path
 import shutil
 import tempfile
-import importlib.resources as resources
+from concurrent.futures import ThreadPoolExecutor
 from importlib import metadata
+from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Request
-from fastapi.responses import FileResponse
-from starlette.concurrency import run_in_threadpool
-
 from caddforge.core.execution import submit_prepared_workflow_job
+from caddforge.core.job import Job
+from caddforge.core.job_registry import get_job, record_job
+from caddforge.core.result import Result
 from caddforge.core.runtime_helpers import normalize_registry_path
 from caddforge.gui import (
+    GuiEditorSpec,
+    GuiFieldGroup,
     GuiNavItem,
     GuiRemoteModule,
-    GuiToolSpec, GuiFieldGroup, GuiResultView, GuiEditorSpec,
+    GuiResultView,
+    GuiToolSpec,
 )
 from caddforge_gui.plugin_runtime import (
     decode_path_token,
@@ -30,29 +32,31 @@ from caddforge_gui.plugin_runtime import (
     list_tool_jobs,
     make_staging_dir,
     move_to_directory,
-    submit_gui_workflow as submit_plugin_gui_workflow,
     store_upload,
 )
-
-from caddforge.core.job import Job
-from caddforge.core.result import Result
-from caddforge.core.job_registry import get_job, record_job
-
-from .rbfe import (
-    extract_network_bundle,
-    LigandRecord,
-    RbfeEdgeModel,
-    RbfeNetworkModel,
-    RbfeNetworkPlanner,
-    load_network,
-    save_network,
+from caddforge_gui.plugin_runtime import (
+    submit_gui_workflow as submit_plugin_gui_workflow,
 )
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
+
 from .openfe_abfe.defaults import DEFAULT_PROTOCOL_REPEATS, configure_protocol_settings
+from .openfe_abfe.gui import tool_spec as abfe_tool_spec
 from .openfe_abfe.workflow import OpenfeAbfeConfig, OpenfeAbfeWorkflow
 from .openfe_rbfe_septop.workflow import (
     OpenfeRbfeSeptopConfig,
     OpenfeRbfeSeptopWorkflow,
     SeptopComplexInput,
+)
+from .rbfe import (
+    LigandRecord,
+    RbfeEdgeModel,
+    RbfeNetworkModel,
+    RbfeNetworkPlanner,
+    extract_network_bundle,
+    load_network,
+    save_network,
 )
 
 _EXECUTOR = ThreadPoolExecutor(max_workers=2)
@@ -1839,10 +1843,7 @@ class FepGuiExtension:
     """GUI extension manifest for the FEP plugin."""
 
     tools = (
-        GuiToolSpec("fep/openfe-abfe", "OpenFE ABFE", "Estimate absolute binding free energies with OpenFE.",
-                    "Free energy", "layers",
-                    groups=(GuiFieldGroup("Protocol", ("protocol_repeats", "run_quickrun", "partial_charge_method", "settings_overrides")),),
-                    results=(GuiResultView("metrics"),), analysis_adapter=abfe_workbench_analysis),
+        abfe_tool_spec(),
         GuiToolSpec("fep/openfe-rbfe-septop", "OpenFE RBFE", "Plan ligand transformations and run relative binding free-energy calculations.",
                     "Free energy", "network",
                     groups=(GuiFieldGroup("Protocol", ("operation_mode", "protocol_repeats", "run_quickrun", "partial_charge_method", "settings_overrides")),),

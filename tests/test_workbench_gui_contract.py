@@ -11,6 +11,30 @@ from caddforge.core.job import Job, JobStatus
 from caddforge.core.result import Result
 
 
+def test_abfe_descriptor_and_validation_use_the_shared_settings_flow(tmp_path):
+    from cadd_fep.openfe_abfe.settings_gui import review
+    from caddforge.gui import discover_gui_extensions
+    from caddforge_gui.config import GuiConfig
+    from caddforge_gui.workbench import Workbench
+    extensions=[extension for extension in discover_gui_extensions() if extension.plugin_id=='fep']
+    assert len(extensions)==1
+    host=Workbench(GuiConfig(runs_root=tmp_path/'runs',registry_path=tmp_path/'registry.sqlite'),extensions)
+    descriptor=host.descriptor('fep','openfe-abfe')
+    assert descriptor['settings'][0]['config_field']=='settings_overrides'
+    assert descriptor['editors']==[]
+    assert all(group['advanced'] for group in descriptor['groups'] if group['step']=='method')
+    (tmp_path/'ligand.sdf').write_text('synthetic')
+    (tmp_path/'protein.pdb').write_text('END\n')
+    config={'ligand_sdf':str(tmp_path/'ligand.sdf'),'protein_pdb':str(tmp_path/'protein.pdb'),
+            'settings_overrides':{'protocol_repeats':2,'complex_simulation_settings.production_length':'4 nanosecond'}}
+    cfg,errors=host.validate('fep','openfe-abfe',config)
+    assert not errors
+    summary=review(cfg)
+    assert summary['rows']['Independent repeats per leg']==2
+    assert summary['rows']['Complex alchemical production length'].startswith('4.0')
+    assert cfg.settings_overrides['complex_simulation_settings.production_length']=='4 nanosecond'
+
+
 def test_abfe_reads_only_authoritative_top_level_estimate(tmp_path):
     path = tmp_path / "openfe.json"
     path.write_text(
@@ -96,11 +120,14 @@ def test_rbfe_shows_only_committed_edge_values(tmp_path, monkeypatch):
 
 
 def test_rbfe_edge_worker_uses_live_core_reporting_and_cli_logs(tmp_path, monkeypatch, capsys):
+    from cadd_fep.openfe_rbfe_septop.workflow import (
+        EdgeQuickrun,
+        OpenfeRbfeSeptopConfig,
+    )
     from caddforge.cli import main
     from caddforge.core.lifecycle import execute_job
-    from caddforge.core.runtime_context import context_from_job
     from caddforge.core.reporting import read_progress
-    from cadd_fep.openfe_rbfe_septop.workflow import EdgeQuickrun, OpenfeRbfeSeptopConfig
+    from caddforge.core.runtime_context import context_from_job
     ligand, protein, transformation = (tmp_path / name for name in ("ligand.sdf", "protein.pdb", "transform.json"))
     for path in (ligand, protein, transformation):
         path.write_text("{}")

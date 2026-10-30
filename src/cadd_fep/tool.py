@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
-from caddforge.core import ArtifactKind, InputCompressionPolicy, InputPort, OutputPort, ToolPlugin
+from caddforge.core import (
+    ArtifactKind,
+    InputCompressionPolicy,
+    InputPort,
+    OutputPort,
+    ToolPlugin,
+)
 
 from .openfe_abfe.workflow import OpenfeAbfeConfig, OpenfeAbfeWorkflow
-from .openfe_rbfe_septop.workflow import OpenfeRbfeSeptopConfig, OpenfeRbfeSeptopWorkflow
+from .openfe_rbfe_septop.workflow import (
+    OpenfeRbfeSeptopConfig,
+    OpenfeRbfeSeptopWorkflow,
+)
+
 
 class OpenfeAbfeTool(ToolPlugin):
     """Plugin entry class for OpenFE ABFE calculations."""
@@ -22,6 +32,8 @@ class OpenfeAbfeTool(ToolPlugin):
     output_ports = (
         OutputPort("transformation", ArtifactKind.FILE, "transformation_json"),
         OutputPort("results", ArtifactKind.FILE, "results_json", required=False),
+        OutputPort("analysis", ArtifactKind.FILE, "gui_analysis_manifest", required=False),
+        OutputPort("effective_settings", ArtifactKind.FILE, "effective_settings", required=False),
     )
 
 

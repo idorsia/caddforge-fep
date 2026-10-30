@@ -5,11 +5,10 @@ import types
 from pathlib import Path
 from types import SimpleNamespace
 
+import cadd_fep.openfe_abfe.workflow as workflow_module
+from cadd_fep.openfe_abfe.workflow import OpenfeAbfeConfig, OpenfeAbfeWorkflow
 from caddforge.core import runtime_context as runtime_context_module
 from caddforge.core.job import Job, JobStatus
-
-from cadd_fep.openfe_abfe.workflow import OpenfeAbfeConfig, OpenfeAbfeWorkflow
-import cadd_fep.openfe_abfe.workflow as workflow_module
 
 
 class _DummyUnit:
@@ -186,13 +185,14 @@ def test_quickrun_uses_dedicated_openfe_results_filename(tmp_path, monkeypatch) 
     )
 
     result = workflow.run(job)
-    from caddforge.core.reporting import read_progress
     from caddforge.core.job_logs import iter_job_log_sources
+    from caddforge.core.reporting import read_progress
     assert read_progress(job)["schema_version"] == 2
     assert any(source.stream == "activity" for source in iter_job_log_sources(job))
     assert "stage=" in (Path(job.run_directory) / "worker.log").read_text()
     from contextlib import redirect_stdout
     from io import StringIO
+
     from caddforge.cli import main
     monkeypatch.setattr(main, "get_job", lambda identifier: job)
     output = StringIO()
@@ -397,6 +397,26 @@ def test_run_slurm_mode_copies_back_results_and_cleans_scratch(tmp_path, monkeyp
     assert (run_dir / "results" / "openfe_stdout.log").read_text(encoding="utf-8") == "openfe stdout\n"
     assert (run_dir / "results" / "openfe_stderr.log").read_text(encoding="utf-8") == "openfe stderr\n"
     assert not scratch.exists()
+    assert workflow.config is config
+    assert (run_dir/'inputs/protein_pdb/protein.pdb').read_text()=='dummy protein'
+    assert (run_dir/'inputs/ligand_sdf/ligand.sdf').read_text()=='dummy ligand'
+    assert result.paths['gui_analysis_manifest'].is_file()
+
+
+def test_reviewed_settings_version_is_checked_before_scientific_preparation(tmp_path,monkeypatch):
+    import pytest
+    _install_openfe_stubs(monkeypatch)
+    ligand=tmp_path/'ligand.sdf';ligand.write_text('synthetic')
+    protein=tmp_path/'protein.pdb';protein.write_text('END\n')
+    config=OpenfeAbfeConfig(ligand_sdf=ligand,protein_pdb=protein,run_directory=tmp_path/'run',registry_path=tmp_path/'registry.sqlite')
+    workflow=OpenfeAbfeWorkflow(config)
+    def forbidden(*args,**kwargs):raise AssertionError('No scientific preparation before version check')
+    monkeypatch.setattr(workflow,'_validate_protein_pdb',forbidden)
+    monkeypatch.setattr(workflow,'_load_ligands',forbidden)
+    job=workflow.prepare_job();job.metadata['settings_versions']={'settings_overrides':'unsupported-version'}
+    with pytest.raises(ValueError,match='differs from worker'):
+        workflow.run(job)
+    assert workflow.config is config
 
 
 def test_run_fails_on_protein_validation_before_loading_ligands(tmp_path, monkeypatch) -> None:
@@ -502,8 +522,8 @@ def test_run_uses_configured_forcefields_for_protein_validation(tmp_path, monkey
 
 
 def test_failed_final_publication_preserves_abfe_scratch(tmp_path, monkeypatch):
-    from caddforge.core.runtime_context import context_from_job
     import pytest
+    from caddforge.core.runtime_context import context_from_job
     _install_openfe_stubs(monkeypatch)
     ligand, protein = tmp_path / "ligand.sdf", tmp_path / "protein.pdb"
     ligand.write_text("ligand"); protein.write_text("protein")

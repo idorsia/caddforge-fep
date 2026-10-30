@@ -1,0 +1,4353 @@
+{
+  "version": 1,
+  "engine_name": "OpenFE",
+  "engine_version": "1.9.1",
+  "native_protocol_repeats": 3,
+  "source": "installed",
+  "fields": [
+    {
+      "path": "protocol_repeats",
+      "label": "Independent repeats per leg",
+      "group": "Protocol Repeats",
+      "schema": {
+        "title": "Protocol Repeats",
+        "type": "integer",
+        "$defs": {
+          "ABFEPreEquilOutputSettings": {
+            "additionalProperties": false,
+            "properties": {
+              "output_indices": {
+                "default": "all",
+                "title": "Output Indices",
+                "type": "string"
+              },
+              "checkpoint_interval": {
+                "title": "Checkpoint Interval",
+                "type": "number"
+              },
+              "checkpoint_storage_filename": {
+                "default": "checkpoint.chk",
+                "title": "Checkpoint Storage Filename",
+                "type": "string"
+              },
+              "forcefield_cache": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": "db.json",
+                "title": "Forcefield Cache"
+              },
+              "production_trajectory_filename": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": "production_equil.xtc",
+                "title": "Production Trajectory Filename"
+              },
+              "trajectory_write_interval": {
+                "title": "Trajectory Write Interval",
+                "type": "number"
+              },
+              "preminimized_structure": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": "system.pdb",
+                "title": "Preminimized Structure"
+              },
+              "minimized_structure": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": "minimized.pdb",
+                "title": "Minimized Structure"
+              },
+              "equil_nvt_structure": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": "equil_nvt_structure.pdb",
+                "title": "Equil Nvt Structure"
+              },
+              "equil_npt_structure": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": "equil_npt_structure.pdb",
+                "title": "Equil Npt Structure"
+              },
+              "log_output": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": "production_equil_simulation.log",
+                "title": "Log Output"
+              }
+            },
+            "title": "ABFEPreEquilOutputSettings",
+            "type": "object"
+          },
+          "AlchemicalSettings": {
+            "additionalProperties": false,
+            "description": "Alchemical settings for Protocols which use the\nAbsoluteAlchemicalFactory.",
+            "properties": {
+              "disable_alchemical_dispersion_correction": {
+                "default": false,
+                "title": "Disable Alchemical Dispersion Correction",
+                "type": "boolean"
+              },
+              "annihilate_sterics": {
+                "default": false,
+                "title": "Annihilate Sterics",
+                "type": "boolean"
+              },
+              "softcore_alpha": {
+                "default": 0.5,
+                "title": "Softcore Alpha",
+                "type": "number"
+              },
+              "softcore_a": {
+                "default": 1.0,
+                "title": "Softcore A",
+                "type": "number"
+              },
+              "softcore_b": {
+                "default": 1.0,
+                "title": "Softcore B",
+                "type": "number"
+              },
+              "softcore_c": {
+                "default": 6.0,
+                "title": "Softcore C",
+                "type": "number"
+              }
+            },
+            "title": "AlchemicalSettings",
+            "type": "object"
+          },
+          "BaseRestraintSettings": {
+            "additionalProperties": false,
+            "description": "Base class for RestraintSettings objects.",
+            "properties": {},
+            "title": "BaseRestraintSettings",
+            "type": "object"
+          },
+          "IntegratorSettings": {
+            "additionalProperties": false,
+            "description": "Settings for the `LangevinDynamicsMove integrator <https://openmmtools.readthedocs.io/en/latest/api/generated/openmmtools.mcmc.LangevinDynamicsMove.html>`_.\n\nNote\n----\nFor some Protocols, an MC \"move\" (e.g. replica exchange swap) is applied\nat a given frequency. In most Protocols the move frequency is defined in\n``MultiStateSimulationSettings.time_per_iteration``.",
+            "properties": {
+              "timestep": {
+                "title": "Timestep",
+                "type": "number"
+              },
+              "langevin_collision_rate": {
+                "title": "Langevin Collision Rate",
+                "type": "number"
+              },
+              "reassign_velocities": {
+                "default": false,
+                "title": "Reassign Velocities",
+                "type": "boolean"
+              },
+              "n_restart_attempts": {
+                "default": 20,
+                "title": "N Restart Attempts",
+                "type": "integer"
+              },
+              "constraint_tolerance": {
+                "default": 1e-06,
+                "title": "Constraint Tolerance",
+                "type": "number"
+              },
+              "barostat_frequency": {
+                "title": "Barostat Frequency",
+                "type": "number"
+              },
+              "remove_com": {
+                "default": false,
+                "title": "Remove Com",
+                "type": "boolean"
+              }
+            },
+            "title": "IntegratorSettings",
+            "type": "object"
+          },
+          "LambdaSettings": {
+            "additionalProperties": false,
+            "description": "Lambda schedule settings.\n\nDefines lists of floats to control various aspects of the alchemical\ntransformation.\n\nNotes\n-----\n* In all cases a lambda value of 0 defines the system in state A, whilst\n  a value of 1 defines the system in state B. In an absolute transformation,\n  state A means a fully interacting ligand without any restraints applied,\n  and state B means a fully non-interacting ligand, with optional restraints\n  applied.\n* ``lambda_elec``, ``lambda_vdw``, and ``lambda_restraints`` must all be of\n  the same length, defining all the windows of the transformation.",
+            "properties": {
+              "lambda_elec": {
+                "default": [
+                  0.0,
+                  0.25,
+                  0.5,
+                  0.75,
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "items": {
+                  "type": "number"
+                },
+                "title": "Lambda Elec",
+                "type": "array"
+              },
+              "lambda_vdw": {
+                "default": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.05,
+                  0.1,
+                  0.2,
+                  0.3,
+                  0.4,
+                  0.5,
+                  0.6,
+                  0.65,
+                  0.7,
+                  0.75,
+                  0.8,
+                  0.85,
+                  0.9,
+                  0.95,
+                  1.0
+                ],
+                "items": {
+                  "type": "number"
+                },
+                "title": "Lambda Vdw",
+                "type": "array"
+              },
+              "lambda_restraints": {
+                "default": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "items": {
+                  "type": "number"
+                },
+                "title": "Lambda Restraints",
+                "type": "array"
+              }
+            },
+            "title": "LambdaSettings",
+            "type": "object"
+          },
+          "MDSimulationSettings": {
+            "additionalProperties": false,
+            "description": "Settings for simulation control for plain MD simulations",
+            "properties": {
+              "minimization_steps": {
+                "default": 5000,
+                "title": "Minimization Steps",
+                "type": "integer"
+              },
+              "equilibration_length": {
+                "title": "Equilibration Length",
+                "type": "number"
+              },
+              "production_length": {
+                "title": "Production Length",
+                "type": "number"
+              },
+              "equilibration_length_nvt": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Equilibration Length Nvt"
+              }
+            },
+            "required": [
+              "equilibration_length",
+              "production_length",
+              "equilibration_length_nvt"
+            ],
+            "title": "MDSimulationSettings",
+            "type": "object"
+          },
+          "MultiStateOutputSettings": {
+            "additionalProperties": false,
+            "description": "Settings for MultiState simulation output settings,\nwriting to disk, etc...",
+            "properties": {
+              "output_indices": {
+                "default": "not water",
+                "title": "Output Indices",
+                "type": "string"
+              },
+              "checkpoint_interval": {
+                "title": "Checkpoint Interval",
+                "type": "number"
+              },
+              "checkpoint_storage_filename": {
+                "default": "checkpoint.chk",
+                "title": "Checkpoint Storage Filename",
+                "type": "string"
+              },
+              "forcefield_cache": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": "db.json",
+                "title": "Forcefield Cache"
+              },
+              "output_filename": {
+                "default": "simulation.nc",
+                "title": "Output Filename",
+                "type": "string"
+              },
+              "output_structure": {
+                "default": "hybrid_system.pdb",
+                "title": "Output Structure",
+                "type": "string"
+              },
+              "positions_write_frequency": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Positions Write Frequency"
+              },
+              "velocities_write_frequency": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Velocities Write Frequency"
+              }
+            },
+            "title": "MultiStateOutputSettings",
+            "type": "object"
+          },
+          "MultiStateSimulationSettings": {
+            "additionalProperties": false,
+            "description": "Settings for simulation control for multistate simulations,\nincluding simulation length and details of the alchemical sampler.",
+            "properties": {
+              "minimization_steps": {
+                "default": 5000,
+                "title": "Minimization Steps",
+                "type": "integer"
+              },
+              "equilibration_length": {
+                "title": "Equilibration Length",
+                "type": "number"
+              },
+              "production_length": {
+                "title": "Production Length",
+                "type": "number"
+              },
+              "sampler_method": {
+                "default": "repex",
+                "title": "Sampler Method",
+                "type": "string"
+              },
+              "time_per_iteration": {
+                "title": "Time Per Iteration",
+                "type": "number"
+              },
+              "real_time_analysis_interval": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Real Time Analysis Interval"
+              },
+              "early_termination_target_error": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Early Termination Target Error"
+              },
+              "real_time_analysis_minimum_time": {
+                "title": "Real Time Analysis Minimum Time",
+                "type": "number"
+              },
+              "sams_flatness_criteria": {
+                "default": "logZ-flatness",
+                "title": "Sams Flatness Criteria",
+                "type": "string"
+              },
+              "sams_gamma0": {
+                "default": 1.0,
+                "title": "Sams Gamma0",
+                "type": "number"
+              },
+              "n_replicas": {
+                "default": 11,
+                "title": "N Replicas",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "equilibration_length",
+              "production_length"
+            ],
+            "title": "MultiStateSimulationSettings",
+            "type": "object"
+          },
+          "OpenFFPartialChargeSettings": {
+            "additionalProperties": false,
+            "description": "Settings for controlling partial charge assignment using the OpenFF tooling",
+            "properties": {
+              "partial_charge_method": {
+                "default": "am1bcc",
+                "enum": [
+                  "am1bcc",
+                  "am1bccelf10",
+                  "nagl",
+                  "espaloma"
+                ],
+                "title": "Partial Charge Method",
+                "type": "string"
+              },
+              "off_toolkit_backend": {
+                "default": "ambertools",
+                "enum": [
+                  "ambertools",
+                  "openeye",
+                  "rdkit"
+                ],
+                "title": "Off Toolkit Backend",
+                "type": "string"
+              },
+              "number_of_conformers": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Number Of Conformers"
+              },
+              "nagl_model": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Nagl Model"
+              }
+            },
+            "title": "OpenFFPartialChargeSettings",
+            "type": "object"
+          },
+          "OpenMMEngineSettings": {
+            "additionalProperties": false,
+            "description": "OpenMM MD engine settings",
+            "properties": {
+              "compute_platform": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": "cuda",
+                "title": "Compute Platform"
+              },
+              "gpu_device_index": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "type": "integer"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Gpu Device Index"
+              }
+            },
+            "title": "OpenMMEngineSettings",
+            "type": "object"
+          },
+          "OpenMMSolvationSettings": {
+            "additionalProperties": false,
+            "description": "Settings for controlling how a system is solvated using OpenMM tooling.\n\nDefining the number of waters\n-----------------------------\n\nThe number of waters is controlled by either:\n  a) defining a solvent padding (``solvent_padding``) in combination\n     with a box shape\n  b) defining the number of solvent molecules\n     (``number_of_solvent_molecules``)\n     alongside the box shape (``box_shape``)\n  c) defining the box directly either through the box vectors\n     (``box_vectors``) or rectangular box lengths (``box_size``)\n\nWhen using ``solvent_padding``, ``box_vectors``, or ``box_size``,\nthe exact number of waters added is determined automatically by OpenMM\nthrough :meth:`openmm.app.Modeller.addSolvent` internal heuristics.\nBriefly, the necessary volume required by a single water is estimated\nand then the defined target cell is packed with waters avoiding clashes\nwith existing solutes and box edges.\n\n\nDefining the periodic cell size\n-------------------------------\n\nThe periodic cell size is defined by one, and only one, of the following:\n  * ``solvent_padding`` in combination with ``box_shape``,\n  * ``number_of_solvent_molecules`` in combination with ``box_shape``,\n  * ``box_vectors``,\n  * ``box_size``\n\nWhen using ``number_of_solvent_molecules``, the size of the cell is\ndefined by :meth:`openmm.app.Modeller.addSolvent` internal heuristics,\nautomatically selecting a padding value that is large enough to contain\nthe number of waters based on a geometric estimate of the volume required\nby each water molecule.\n\n\nDefining the periodic cell shape\n---------------------------------\n\nThe periodic cell shape is defined by one, and only one, of the following:\n  * ``box_shape``,\n  * ``box_vectors``,\n  * ``box_size``\n\nDefault settings will create a cubic box, although more space efficient\nshapes (e.g. ``dodecahedrons``) are recommended to improve simulation\nperformance.\n\n\nNotes\n-----\n* The number of water molecules added will be affected by the number of\n  ions defined in SolventComponent. For example, the value of\n  ``number_of_solvent_molecules`` is the sum of the number of counterions\n  added and the number of water molecules added.\n* Solvent addition does not account for any pre-existing waters explicitly\n  defined in the :class:`openfe.ChemicalSystem`. Any waters will be added\n  in addition to those pre-existing waters.\n* No solvation will happen if a SolventComponent is not passed.\n\n\nSee Also\n--------\n:mod:`openmm.app.Modeller`\nBase class for SolvationSettings objects",
+            "properties": {
+              "solvent_model": {
+                "default": "tip3p",
+                "enum": [
+                  "tip3p",
+                  "spce",
+                  "tip4pew",
+                  "tip5p"
+                ],
+                "title": "Solvent Model",
+                "type": "string"
+              },
+              "solvent_padding": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Solvent Padding"
+              },
+              "box_shape": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "cube",
+                      "dodecahedron",
+                      "octahedron"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": "dodecahedron",
+                "title": "Box Shape"
+              },
+              "number_of_solvent_molecules": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Number Of Solvent Molecules"
+              },
+              "box_vectors": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Box Vectors"
+              },
+              "box_size": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Box Size"
+              }
+            },
+            "title": "OpenMMSolvationSettings",
+            "type": "object"
+          },
+          "OpenMMSystemGeneratorFFSettings": {
+            "additionalProperties": false,
+            "description": "Parameters to set up the force field with OpenMM ForceFields\n\n.. note::\n   Currently, this stores what is needed for the\n   :class:`openmmforcefields.system_generators.SystemGenerator` signature.\n   See the `OpenMMForceField SystemGenerator documentation`_ for more details.\n\n\n.. _`OpenMMForceField SystemGenerator documentation`:\n   https://github.com/openmm/openmmforcefields#automating-force-field-management-with-systemgenerator",
+            "properties": {
+              "constraints": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "hbonds",
+                      "allbonds",
+                      "hangles"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": "hbonds",
+                "title": "Constraints"
+              },
+              "rigid_water": {
+                "default": true,
+                "title": "Rigid Water",
+                "type": "boolean"
+              },
+              "hydrogen_mass": {
+                "default": 3.0,
+                "title": "Hydrogen Mass",
+                "type": "number"
+              },
+              "forcefields": {
+                "default": [
+                  "amber/ff14SB.xml",
+                  "amber/tip3p_standard.xml",
+                  "amber/tip3p_HFE_multivalent.xml",
+                  "amber/phosaa10.xml"
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "title": "Forcefields",
+                "type": "array"
+              },
+              "small_molecule_forcefield": {
+                "default": "openff-2.2.1",
+                "title": "Small Molecule Forcefield",
+                "type": "string"
+              },
+              "nonbonded_method": {
+                "default": "PME",
+                "title": "Nonbonded Method",
+                "type": "string"
+              },
+              "nonbonded_cutoff": {
+                "description": "Cutoff value for short range nonbonded interactions in nm. Compatible units will be converted to nm.",
+                "title": "Nonbonded Cutoff",
+                "type": "number"
+              }
+            },
+            "title": "OpenMMSystemGeneratorFFSettings",
+            "type": "object"
+          },
+          "ThermoSettings": {
+            "additionalProperties": false,
+            "description": "Settings for thermodynamic parameters.\n\n.. note::\n   No checking is done to ensure a valid thermodynamic ensemble is possible.",
+            "properties": {
+              "temperature": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Simulation temperature in Kelvin. Compatible units will be converted to Kelvin. NOTE: celsius must be input as ``Quantity(<magnitude>, 'celsius')``. See https://pint.readthedocs.io/en/stable/user/nonmult.html for more information.",
+                "title": "Temperature"
+              },
+              "pressure": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Simulation pressure in bar. Compatible units will be converted to bar.",
+                "title": "Pressure"
+              },
+              "ph": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Simulation pH.",
+                "title": "Ph"
+              },
+              "redox_potential": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Simulation redox potential in millivolts (mV). Compatible units will be converted to mV.",
+                "title": "Redox Potential"
+              }
+            },
+            "title": "ThermoSettings",
+            "type": "object"
+          }
+        }
+      },
+      "unit": null,
+      "default": 1,
+      "common": true,
+      "description": "Independent complex and solvent repeats. This is separate from the number of lambda replicas."
+    },
+    {
+      "path": "forcefield_settings.constraints",
+      "label": "Constraints",
+      "group": "Force fields",
+      "schema": {
+        "anyOf": [
+          {
+            "enum": [
+              "hbonds",
+              "allbonds",
+              "hangles"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "hbonds",
+        "title": "Constraints",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "hbonds",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "forcefield_settings.rigid_water",
+      "label": "Rigid water",
+      "group": "Force fields",
+      "schema": {
+        "default": true,
+        "title": "Rigid Water",
+        "type": "boolean",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": true,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "forcefield_settings.hydrogen_mass",
+      "label": "Hydrogen mass",
+      "group": "Force fields",
+      "schema": {
+        "default": 3.0,
+        "title": "Hydrogen Mass",
+        "type": "number",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": 3.0,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "forcefield_settings.forcefields",
+      "label": "Forcefields",
+      "group": "Force fields",
+      "schema": {
+        "default": [
+          "amber/ff14SB.xml",
+          "amber/tip3p_standard.xml",
+          "amber/tip3p_HFE_multivalent.xml",
+          "amber/phosaa10.xml"
+        ],
+        "items": {
+          "type": "string"
+        },
+        "title": "Forcefields",
+        "type": "array",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": [
+        "amber/ff14SB.xml",
+        "amber/tip3p_standard.xml",
+        "amber/tip3p_HFE_multivalent.xml",
+        "amber/phosaa10.xml"
+      ],
+      "common": false,
+      "description": "Bundled XML names or accessible server paths. Local Include dependencies are retained and staged together."
+    },
+    {
+      "path": "forcefield_settings.small_molecule_forcefield",
+      "label": "Small molecule forcefield",
+      "group": "Force fields",
+      "schema": {
+        "default": "openff-2.2.1",
+        "title": "Small Molecule Forcefield",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "openff-2.2.1",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "forcefield_settings.nonbonded_method",
+      "label": "Nonbonded method",
+      "group": "Force fields",
+      "schema": {
+        "default": "PME",
+        "title": "Nonbonded Method",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "PME",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "forcefield_settings.nonbonded_cutoff",
+      "label": "Nonbonded cutoff",
+      "group": "Force fields",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "nanometer",
+      "default": "0.9 nanometer",
+      "common": false,
+      "description": "Cutoff value for short range nonbonded interactions in nm. Compatible units will be converted to nm."
+    },
+    {
+      "path": "thermo_settings.temperature",
+      "label": "Temperature",
+      "group": "Thermodynamics",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "unit": "kelvin",
+      "default": "298.15 kelvin",
+      "common": true,
+      "description": "Simulation temperature in Kelvin. Compatible units will be converted to Kelvin. NOTE: celsius must be input as ``Quantity(<magnitude>, 'celsius')``. See https://pint.readthedocs.io/en/stable/user/nonmult.html for more information."
+    },
+    {
+      "path": "thermo_settings.pressure",
+      "label": "Pressure",
+      "group": "Thermodynamics",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "unit": "bar",
+      "default": "1 bar",
+      "common": false,
+      "description": "Simulation pressure in bar. Compatible units will be converted to bar."
+    },
+    {
+      "path": "thermo_settings.ph",
+      "label": "Ph",
+      "group": "Thermodynamics",
+      "schema": {
+        "anyOf": [
+          {
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Simulation pH.",
+        "title": "Ph",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": null,
+      "common": false,
+      "description": "Simulation pH."
+    },
+    {
+      "path": "thermo_settings.redox_potential",
+      "label": "Redox potential",
+      "group": "Thermodynamics",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "unit": "volts",
+      "default": null,
+      "common": false,
+      "description": "Simulation redox potential in millivolts (mV). Compatible units will be converted to mV."
+    },
+    {
+      "path": "solvent_solvation_settings.solvent_model",
+      "label": "Solvent model",
+      "group": "Solvent Solvation",
+      "schema": {
+        "default": "tip3p",
+        "enum": [
+          "tip3p",
+          "spce",
+          "tip4pew",
+          "tip5p"
+        ],
+        "title": "Solvent Model",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "tip3p",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_solvation_settings.solvent_padding",
+      "label": "Solvent padding",
+      "group": "Solvent Solvation",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "unit": "nanometer",
+      "default": "1.5 nanometer",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_solvation_settings.box_shape",
+      "label": "Box shape",
+      "group": "Solvent Solvation",
+      "schema": {
+        "anyOf": [
+          {
+            "enum": [
+              "cube",
+              "dodecahedron",
+              "octahedron"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "dodecahedron",
+        "title": "Box Shape",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "dodecahedron",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_solvation_settings.number_of_solvent_molecules",
+      "label": "Number of solvent molecules",
+      "group": "Solvent Solvation",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Number Of Solvent Molecules",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": null,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_solvation_settings.box_vectors",
+      "label": "Box vectors",
+      "group": "Solvent Solvation",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "unit": "nanometer",
+      "default": null,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_solvation_settings.box_size",
+      "label": "Box size",
+      "group": "Solvent Solvation",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "unit": "nanometer",
+      "default": null,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_solvation_settings.solvent_model",
+      "label": "Solvent model",
+      "group": "Complex Solvation",
+      "schema": {
+        "default": "tip3p",
+        "enum": [
+          "tip3p",
+          "spce",
+          "tip4pew",
+          "tip5p"
+        ],
+        "title": "Solvent Model",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "tip3p",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_solvation_settings.solvent_padding",
+      "label": "Solvent padding",
+      "group": "Complex Solvation",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "unit": "nanometer",
+      "default": "1.0 nanometer",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_solvation_settings.box_shape",
+      "label": "Box shape",
+      "group": "Complex Solvation",
+      "schema": {
+        "anyOf": [
+          {
+            "enum": [
+              "cube",
+              "dodecahedron",
+              "octahedron"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "dodecahedron",
+        "title": "Box Shape",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "dodecahedron",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_solvation_settings.number_of_solvent_molecules",
+      "label": "Number of solvent molecules",
+      "group": "Complex Solvation",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Number Of Solvent Molecules",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": null,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_solvation_settings.box_vectors",
+      "label": "Box vectors",
+      "group": "Complex Solvation",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "unit": "nanometer",
+      "default": null,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_solvation_settings.box_size",
+      "label": "Box size",
+      "group": "Complex Solvation",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "unit": "nanometer",
+      "default": null,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "alchemical_settings.disable_alchemical_dispersion_correction",
+      "label": "Disable alchemical dispersion correction",
+      "group": "Alchemical",
+      "schema": {
+        "default": false,
+        "title": "Disable Alchemical Dispersion Correction",
+        "type": "boolean",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": false,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "alchemical_settings.annihilate_sterics",
+      "label": "Annihilate sterics",
+      "group": "Alchemical",
+      "schema": {
+        "default": false,
+        "title": "Annihilate Sterics",
+        "type": "boolean",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": false,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "alchemical_settings.softcore_alpha",
+      "label": "Softcore alpha",
+      "group": "Alchemical",
+      "schema": {
+        "default": 0.5,
+        "title": "Softcore Alpha",
+        "type": "number",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": 0.5,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "alchemical_settings.softcore_a",
+      "label": "Softcore a",
+      "group": "Alchemical",
+      "schema": {
+        "default": 1.0,
+        "title": "Softcore A",
+        "type": "number",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": 1.0,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "alchemical_settings.softcore_b",
+      "label": "Softcore b",
+      "group": "Alchemical",
+      "schema": {
+        "default": 1.0,
+        "title": "Softcore B",
+        "type": "number",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": 1.0,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "alchemical_settings.softcore_c",
+      "label": "Softcore c",
+      "group": "Alchemical",
+      "schema": {
+        "default": 6.0,
+        "title": "Softcore C",
+        "type": "number",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": 6.0,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_lambda_settings.lambda_elec",
+      "label": "Electrostatics (\u03bb)",
+      "group": "Complex Lambda",
+      "schema": {
+        "default": [
+          0.0,
+          0.25,
+          0.5,
+          0.75,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "items": {
+          "type": "number"
+        },
+        "title": "Lambda Elec",
+        "type": "array",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": [
+        0.0,
+        0.05,
+        0.1,
+        0.14,
+        0.19,
+        0.24,
+        0.29,
+        0.33,
+        0.38,
+        0.43,
+        0.48,
+        0.52,
+        0.57,
+        0.62,
+        0.67,
+        0.71,
+        0.76,
+        0.81,
+        0.86,
+        0.9,
+        0.95,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_lambda_settings.lambda_vdw",
+      "label": "van der Waals (\u03bb)",
+      "group": "Complex Lambda",
+      "schema": {
+        "default": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.05,
+          0.1,
+          0.2,
+          0.3,
+          0.4,
+          0.5,
+          0.6,
+          0.65,
+          0.7,
+          0.75,
+          0.8,
+          0.85,
+          0.9,
+          0.95,
+          1.0
+        ],
+        "items": {
+          "type": "number"
+        },
+        "title": "Lambda Vdw",
+        "type": "array",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.06,
+        0.12,
+        0.18,
+        0.24,
+        0.28,
+        0.32,
+        0.36,
+        0.4,
+        0.44,
+        0.48,
+        0.52,
+        0.56,
+        0.6,
+        0.62,
+        0.64,
+        0.66,
+        0.68,
+        0.69,
+        0.7,
+        0.71,
+        0.72,
+        0.73,
+        0.74,
+        0.75,
+        0.76,
+        0.77,
+        0.78,
+        0.79,
+        0.8,
+        0.81,
+        0.82,
+        0.83,
+        0.83,
+        0.84,
+        0.85,
+        0.86,
+        0.87,
+        0.88,
+        0.89,
+        0.9,
+        0.91,
+        0.92,
+        0.94,
+        0.96,
+        0.98,
+        1.0
+      ],
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_lambda_settings.lambda_restraints",
+      "label": "Restraints (\u03bb)",
+      "group": "Complex Lambda",
+      "schema": {
+        "default": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "items": {
+          "type": "number"
+        },
+        "title": "Lambda Restraints",
+        "type": "array",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": [
+        0.0,
+        0.0,
+        0.0,
+        0.01,
+        0.01,
+        0.02,
+        0.03,
+        0.04,
+        0.06,
+        0.07,
+        0.09,
+        0.11,
+        0.13,
+        0.16,
+        0.18,
+        0.21,
+        0.24,
+        0.27,
+        0.3,
+        0.33,
+        0.37,
+        0.4,
+        0.44,
+        0.49,
+        0.53,
+        0.57,
+        0.62,
+        0.67,
+        0.72,
+        0.77,
+        0.83,
+        0.88,
+        0.94,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_lambda_settings.lambda_elec",
+      "label": "Electrostatics (\u03bb)",
+      "group": "Solvent Lambda",
+      "schema": {
+        "default": [
+          0.0,
+          0.25,
+          0.5,
+          0.75,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "items": {
+          "type": "number"
+        },
+        "title": "Lambda Elec",
+        "type": "array",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": [
+        0.0,
+        0.01,
+        0.02,
+        0.03,
+        0.04,
+        0.07,
+        0.09,
+        0.11,
+        0.13,
+        0.15,
+        0.17,
+        0.22,
+        0.26,
+        0.3,
+        0.35,
+        0.39,
+        0.43,
+        0.48,
+        0.52,
+        0.57,
+        0.61,
+        0.65,
+        0.7,
+        0.74,
+        0.78,
+        0.83,
+        0.87,
+        0.91,
+        0.96,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_lambda_settings.lambda_vdw",
+      "label": "van der Waals (\u03bb)",
+      "group": "Solvent Lambda",
+      "schema": {
+        "default": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.05,
+          0.1,
+          0.2,
+          0.3,
+          0.4,
+          0.5,
+          0.6,
+          0.65,
+          0.7,
+          0.75,
+          0.8,
+          0.85,
+          0.9,
+          0.95,
+          1.0
+        ],
+        "items": {
+          "type": "number"
+        },
+        "title": "Lambda Vdw",
+        "type": "array",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.1,
+        0.18,
+        0.26,
+        0.32,
+        0.38,
+        0.42,
+        0.46,
+        0.5,
+        0.53,
+        0.56,
+        0.59,
+        0.62,
+        0.65,
+        0.68,
+        0.71,
+        0.74,
+        0.76,
+        0.78,
+        0.8,
+        0.81,
+        0.83,
+        0.84,
+        0.86,
+        0.88,
+        0.9,
+        0.92,
+        0.94,
+        0.96,
+        0.98,
+        1.0
+      ],
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_lambda_settings.lambda_restraints",
+      "label": "Restraints (\u03bb)",
+      "group": "Solvent Lambda",
+      "schema": {
+        "default": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "items": {
+          "type": "number"
+        },
+        "title": "Lambda Restraints",
+        "type": "array",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "engine_settings.compute_platform",
+      "label": "Compute platform",
+      "group": "Engine",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "cuda",
+        "title": "Compute Platform",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "CUDA",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "engine_settings.gpu_device_index",
+      "label": "Gpu device index",
+      "group": "Engine",
+      "schema": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Gpu Device Index",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": null,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "integrator_settings.timestep",
+      "label": "Timestep",
+      "group": "Integrator",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "femtosecond",
+      "default": "4.0 femtosecond",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "integrator_settings.langevin_collision_rate",
+      "label": "Langevin collision rate",
+      "group": "Integrator",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "1 / picosecond",
+      "default": "1.0 1 / picosecond",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "integrator_settings.reassign_velocities",
+      "label": "Reassign velocities",
+      "group": "Integrator",
+      "schema": {
+        "default": false,
+        "title": "Reassign Velocities",
+        "type": "boolean",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": false,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "integrator_settings.n_restart_attempts",
+      "label": "N restart attempts",
+      "group": "Integrator",
+      "schema": {
+        "default": 20,
+        "title": "N Restart Attempts",
+        "type": "integer",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": 20,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "integrator_settings.constraint_tolerance",
+      "label": "Constraint tolerance",
+      "group": "Integrator",
+      "schema": {
+        "default": 1e-06,
+        "title": "Constraint Tolerance",
+        "type": "number",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": 1e-06,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "integrator_settings.barostat_frequency",
+      "label": "Barostat frequency",
+      "group": "Integrator",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "timestep",
+      "default": "25.0 timestep",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "integrator_settings.remove_com",
+      "label": "Remove com",
+      "group": "Integrator",
+      "schema": {
+        "default": false,
+        "title": "Remove Com",
+        "type": "boolean",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": false,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_equil_simulation_settings.minimization_steps",
+      "label": "Minimization steps",
+      "group": "Complex pre-equilibration",
+      "schema": {
+        "default": 5000,
+        "title": "Minimization Steps",
+        "type": "integer",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": 5000,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_equil_simulation_settings.equilibration_length",
+      "label": "Equilibration length",
+      "group": "Complex pre-equilibration",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "nanosecond",
+      "default": "0.2 nanosecond",
+      "common": false,
+      "description": "Equilibration before this stage's production sampling."
+    },
+    {
+      "path": "complex_equil_simulation_settings.production_length",
+      "label": "Production length",
+      "group": "Complex pre-equilibration",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "nanosecond",
+      "default": "0.5 nanosecond",
+      "common": false,
+      "description": "Duration per simulation or lambda replica, for each independent repeat."
+    },
+    {
+      "path": "complex_equil_simulation_settings.equilibration_length_nvt",
+      "label": "Equilibration length nvt",
+      "group": "Complex pre-equilibration",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "unit": "nanosecond",
+      "default": "0.1 nanosecond",
+      "common": false,
+      "description": "Constant-volume equilibration in the pre-equilibration stage."
+    },
+    {
+      "path": "complex_simulation_settings.minimization_steps",
+      "label": "Minimization steps",
+      "group": "Complex alchemical sampling",
+      "schema": {
+        "default": 5000,
+        "title": "Minimization Steps",
+        "type": "integer",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": 5000,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_simulation_settings.equilibration_length",
+      "label": "Equilibration length",
+      "group": "Complex alchemical sampling",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "nanosecond",
+      "default": "0.2 nanosecond",
+      "common": false,
+      "description": "Equilibration before this stage's production sampling."
+    },
+    {
+      "path": "complex_simulation_settings.production_length",
+      "label": "Complex production per replica",
+      "group": "Complex alchemical sampling",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "nanosecond",
+      "default": "2.0 nanosecond",
+      "common": true,
+      "description": "Duration per simulation or lambda replica, for each independent repeat."
+    },
+    {
+      "path": "complex_simulation_settings.sampler_method",
+      "label": "Sampler method",
+      "group": "Complex alchemical sampling",
+      "schema": {
+        "default": "repex",
+        "title": "Sampler Method",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "repex",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_simulation_settings.time_per_iteration",
+      "label": "Time per iteration",
+      "group": "Complex alchemical sampling",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "picosecond",
+      "default": "2.5 picosecond",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_simulation_settings.real_time_analysis_interval",
+      "label": "Real time analysis interval",
+      "group": "Complex alchemical sampling",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "unit": "picosecond",
+      "default": "10.0 picosecond",
+      "common": false,
+      "description": "How often OpenFE performs online analysis during alchemical production. This is separate from progress reporting."
+    },
+    {
+      "path": "complex_simulation_settings.early_termination_target_error",
+      "label": "Early termination target error",
+      "group": "Complex alchemical sampling",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "unit": "kilocalorie_per_mole",
+      "default": "0.0 kilocalorie_per_mole",
+      "common": false,
+      "description": "Native OpenFE early-termination error target; zero disables convergence-based early termination."
+    },
+    {
+      "path": "complex_simulation_settings.real_time_analysis_minimum_time",
+      "label": "Real time analysis minimum time",
+      "group": "Complex alchemical sampling",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "picosecond",
+      "default": "500.0 picosecond",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_simulation_settings.sams_flatness_criteria",
+      "label": "Sams flatness criteria",
+      "group": "Complex alchemical sampling",
+      "schema": {
+        "default": "logZ-flatness",
+        "title": "Sams Flatness Criteria",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "logZ-flatness",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_simulation_settings.sams_gamma0",
+      "label": "Sams gamma0",
+      "group": "Complex alchemical sampling",
+      "schema": {
+        "default": 1.0,
+        "title": "Sams Gamma0",
+        "type": "number",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": 1.0,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_simulation_settings.n_replicas",
+      "label": "Lambda replicas",
+      "group": "Complex alchemical sampling",
+      "schema": {
+        "default": 11,
+        "title": "N Replicas",
+        "type": "integer",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": 68,
+      "common": false,
+      "description": "Must match all three lambda schedule lengths for this leg. Editing the lambda table updates the count explicitly."
+    },
+    {
+      "path": "solvent_equil_simulation_settings.minimization_steps",
+      "label": "Minimization steps",
+      "group": "Solvent pre-equilibration",
+      "schema": {
+        "default": 5000,
+        "title": "Minimization Steps",
+        "type": "integer",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": 5000,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_equil_simulation_settings.equilibration_length",
+      "label": "Equilibration length",
+      "group": "Solvent pre-equilibration",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "nanosecond",
+      "default": "0.1 nanosecond",
+      "common": false,
+      "description": "Equilibration before this stage's production sampling."
+    },
+    {
+      "path": "solvent_equil_simulation_settings.production_length",
+      "label": "Production length",
+      "group": "Solvent pre-equilibration",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "nanosecond",
+      "default": "0.5 nanosecond",
+      "common": false,
+      "description": "Duration per simulation or lambda replica, for each independent repeat."
+    },
+    {
+      "path": "solvent_equil_simulation_settings.equilibration_length_nvt",
+      "label": "Equilibration length nvt",
+      "group": "Solvent pre-equilibration",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "unit": "nanosecond",
+      "default": "0.05 nanosecond",
+      "common": false,
+      "description": "Constant-volume equilibration in the pre-equilibration stage."
+    },
+    {
+      "path": "solvent_simulation_settings.minimization_steps",
+      "label": "Minimization steps",
+      "group": "Solvent alchemical sampling",
+      "schema": {
+        "default": 5000,
+        "title": "Minimization Steps",
+        "type": "integer",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": 5000,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_simulation_settings.equilibration_length",
+      "label": "Equilibration length",
+      "group": "Solvent alchemical sampling",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "nanosecond",
+      "default": "0.1 nanosecond",
+      "common": false,
+      "description": "Equilibration before this stage's production sampling."
+    },
+    {
+      "path": "solvent_simulation_settings.production_length",
+      "label": "Solvent production per replica",
+      "group": "Solvent alchemical sampling",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "nanosecond",
+      "default": "1.0 nanosecond",
+      "common": true,
+      "description": "Duration per simulation or lambda replica, for each independent repeat."
+    },
+    {
+      "path": "solvent_simulation_settings.sampler_method",
+      "label": "Sampler method",
+      "group": "Solvent alchemical sampling",
+      "schema": {
+        "default": "repex",
+        "title": "Sampler Method",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "repex",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_simulation_settings.time_per_iteration",
+      "label": "Time per iteration",
+      "group": "Solvent alchemical sampling",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "picosecond",
+      "default": "2.5 picosecond",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_simulation_settings.real_time_analysis_interval",
+      "label": "Real time analysis interval",
+      "group": "Solvent alchemical sampling",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "unit": "picosecond",
+      "default": "10.0 picosecond",
+      "common": false,
+      "description": "How often OpenFE performs online analysis during alchemical production. This is separate from progress reporting."
+    },
+    {
+      "path": "solvent_simulation_settings.early_termination_target_error",
+      "label": "Early termination target error",
+      "group": "Solvent alchemical sampling",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "unit": "kilocalorie_per_mole",
+      "default": "0.0 kilocalorie_per_mole",
+      "common": false,
+      "description": "Native OpenFE early-termination error target; zero disables convergence-based early termination."
+    },
+    {
+      "path": "solvent_simulation_settings.real_time_analysis_minimum_time",
+      "label": "Real time analysis minimum time",
+      "group": "Solvent alchemical sampling",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "picosecond",
+      "default": "500.0 picosecond",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_simulation_settings.sams_flatness_criteria",
+      "label": "Sams flatness criteria",
+      "group": "Solvent alchemical sampling",
+      "schema": {
+        "default": "logZ-flatness",
+        "title": "Sams Flatness Criteria",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "logZ-flatness",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_simulation_settings.sams_gamma0",
+      "label": "Sams gamma0",
+      "group": "Solvent alchemical sampling",
+      "schema": {
+        "default": 1.0,
+        "title": "Sams Gamma0",
+        "type": "number",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": 1.0,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_simulation_settings.n_replicas",
+      "label": "Lambda replicas",
+      "group": "Solvent alchemical sampling",
+      "schema": {
+        "default": 11,
+        "title": "N Replicas",
+        "type": "integer",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": 60,
+      "common": false,
+      "description": "Must match all three lambda schedule lengths for this leg. Editing the lambda table updates the count explicitly."
+    },
+    {
+      "path": "complex_equil_output_settings.output_indices",
+      "label": "Output indices",
+      "group": "Complex pre-equilibration output",
+      "schema": {
+        "default": "all",
+        "title": "Output Indices",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "all",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_equil_output_settings.checkpoint_interval",
+      "label": "Checkpoint interval",
+      "group": "Complex pre-equilibration output",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "nanosecond",
+      "default": "1.0 nanosecond",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_equil_output_settings.checkpoint_storage_filename",
+      "label": "Checkpoint storage filename",
+      "group": "Complex pre-equilibration output",
+      "schema": {
+        "default": "checkpoint.chk",
+        "title": "Checkpoint Storage Filename",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "checkpoint.chk",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_equil_output_settings.forcefield_cache",
+      "label": "Forcefield cache",
+      "group": "Complex pre-equilibration output",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "db.json",
+        "title": "Forcefield Cache",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "db.json",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_equil_output_settings.production_trajectory_filename",
+      "label": "Production trajectory filename",
+      "group": "Complex pre-equilibration output",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "production_equil.xtc",
+        "title": "Production Trajectory Filename",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "production_equil.xtc",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_equil_output_settings.trajectory_write_interval",
+      "label": "Trajectory write interval",
+      "group": "Complex pre-equilibration output",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "picosecond",
+      "default": "20.0 picosecond",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_equil_output_settings.preminimized_structure",
+      "label": "Preminimized structure",
+      "group": "Complex pre-equilibration output",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "system.pdb",
+        "title": "Preminimized Structure",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "system.pdb",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_equil_output_settings.minimized_structure",
+      "label": "Minimized structure",
+      "group": "Complex pre-equilibration output",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "minimized.pdb",
+        "title": "Minimized Structure",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "minimized.pdb",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_equil_output_settings.equil_nvt_structure",
+      "label": "Equil nvt structure",
+      "group": "Complex pre-equilibration output",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "equil_nvt_structure.pdb",
+        "title": "Equil Nvt Structure",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "equil_nvt_structure.pdb",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_equil_output_settings.equil_npt_structure",
+      "label": "Equil npt structure",
+      "group": "Complex pre-equilibration output",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "equil_npt_structure.pdb",
+        "title": "Equil Npt Structure",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "equil_npt_structure.pdb",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_equil_output_settings.log_output",
+      "label": "Log output",
+      "group": "Complex pre-equilibration output",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "production_equil_simulation.log",
+        "title": "Log Output",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "production_equil_simulation.log",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_output_settings.output_indices",
+      "label": "Output indices",
+      "group": "Complex output",
+      "schema": {
+        "default": "not water",
+        "title": "Output Indices",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "not water",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_output_settings.checkpoint_interval",
+      "label": "Checkpoint interval",
+      "group": "Complex output",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "nanosecond",
+      "default": "1.0 nanosecond",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_output_settings.checkpoint_storage_filename",
+      "label": "Checkpoint storage filename",
+      "group": "Complex output",
+      "schema": {
+        "default": "checkpoint.chk",
+        "title": "Checkpoint Storage Filename",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "complex_checkpoint.nc",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_output_settings.forcefield_cache",
+      "label": "Forcefield cache",
+      "group": "Complex output",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "db.json",
+        "title": "Forcefield Cache",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "db.json",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_output_settings.output_filename",
+      "label": "Output filename",
+      "group": "Complex output",
+      "schema": {
+        "default": "simulation.nc",
+        "title": "Output Filename",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "complex.nc",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_output_settings.output_structure",
+      "label": "Output structure",
+      "group": "Complex output",
+      "schema": {
+        "default": "hybrid_system.pdb",
+        "title": "Output Structure",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "alchemical_system.pdb",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_output_settings.positions_write_frequency",
+      "label": "Positions write frequency",
+      "group": "Complex output",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "unit": "picosecond",
+      "default": "100.0 picosecond",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_output_settings.velocities_write_frequency",
+      "label": "Velocities write frequency",
+      "group": "Complex output",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "unit": "picosecond",
+      "default": null,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_equil_output_settings.output_indices",
+      "label": "Output indices",
+      "group": "Solvent pre-equilibration output",
+      "schema": {
+        "default": "all",
+        "title": "Output Indices",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "all",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_equil_output_settings.checkpoint_interval",
+      "label": "Checkpoint interval",
+      "group": "Solvent pre-equilibration output",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "nanosecond",
+      "default": "1.0 nanosecond",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_equil_output_settings.checkpoint_storage_filename",
+      "label": "Checkpoint storage filename",
+      "group": "Solvent pre-equilibration output",
+      "schema": {
+        "default": "checkpoint.chk",
+        "title": "Checkpoint Storage Filename",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "checkpoint.chk",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_equil_output_settings.forcefield_cache",
+      "label": "Forcefield cache",
+      "group": "Solvent pre-equilibration output",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "db.json",
+        "title": "Forcefield Cache",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "db.json",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_equil_output_settings.production_trajectory_filename",
+      "label": "Production trajectory filename",
+      "group": "Solvent pre-equilibration output",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "production_equil.xtc",
+        "title": "Production Trajectory Filename",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "production_equil.xtc",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_equil_output_settings.trajectory_write_interval",
+      "label": "Trajectory write interval",
+      "group": "Solvent pre-equilibration output",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "picosecond",
+      "default": "20.0 picosecond",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_equil_output_settings.preminimized_structure",
+      "label": "Preminimized structure",
+      "group": "Solvent pre-equilibration output",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "system.pdb",
+        "title": "Preminimized Structure",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "system.pdb",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_equil_output_settings.minimized_structure",
+      "label": "Minimized structure",
+      "group": "Solvent pre-equilibration output",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "minimized.pdb",
+        "title": "Minimized Structure",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "minimized.pdb",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_equil_output_settings.equil_nvt_structure",
+      "label": "Equil nvt structure",
+      "group": "Solvent pre-equilibration output",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "equil_nvt_structure.pdb",
+        "title": "Equil Nvt Structure",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "equil_nvt_structure.pdb",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_equil_output_settings.equil_npt_structure",
+      "label": "Equil npt structure",
+      "group": "Solvent pre-equilibration output",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "equil_npt_structure.pdb",
+        "title": "Equil Npt Structure",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "equil_npt_structure.pdb",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_equil_output_settings.log_output",
+      "label": "Log output",
+      "group": "Solvent pre-equilibration output",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "production_equil_simulation.log",
+        "title": "Log Output",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "production_equil_simulation.log",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_output_settings.output_indices",
+      "label": "Output indices",
+      "group": "Solvent output",
+      "schema": {
+        "default": "not water",
+        "title": "Output Indices",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "not water",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_output_settings.checkpoint_interval",
+      "label": "Checkpoint interval",
+      "group": "Solvent output",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "nanosecond",
+      "default": "1.0 nanosecond",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_output_settings.checkpoint_storage_filename",
+      "label": "Checkpoint storage filename",
+      "group": "Solvent output",
+      "schema": {
+        "default": "checkpoint.chk",
+        "title": "Checkpoint Storage Filename",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "solvent_checkpoint.nc",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_output_settings.forcefield_cache",
+      "label": "Forcefield cache",
+      "group": "Solvent output",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "db.json",
+        "title": "Forcefield Cache",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "db.json",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_output_settings.output_filename",
+      "label": "Output filename",
+      "group": "Solvent output",
+      "schema": {
+        "default": "simulation.nc",
+        "title": "Output Filename",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "solvent.nc",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_output_settings.output_structure",
+      "label": "Output structure",
+      "group": "Solvent output",
+      "schema": {
+        "default": "hybrid_system.pdb",
+        "title": "Output Structure",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "alchemical_system.pdb",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_output_settings.positions_write_frequency",
+      "label": "Positions write frequency",
+      "group": "Solvent output",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "unit": "picosecond",
+      "default": "100.0 picosecond",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_output_settings.velocities_write_frequency",
+      "label": "Velocities write frequency",
+      "group": "Solvent output",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "unit": "picosecond",
+      "default": null,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "partial_charge_settings.partial_charge_method",
+      "label": "Partial charge method",
+      "group": "Partial Charge",
+      "schema": {
+        "default": "am1bcc",
+        "enum": [
+          "am1bcc",
+          "am1bccelf10",
+          "nagl",
+          "espaloma"
+        ],
+        "title": "Partial Charge Method",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "am1bcc",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "partial_charge_settings.off_toolkit_backend",
+      "label": "Off toolkit backend",
+      "group": "Partial Charge",
+      "schema": {
+        "default": "ambertools",
+        "enum": [
+          "ambertools",
+          "openeye",
+          "rdkit"
+        ],
+        "title": "Off Toolkit Backend",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "ambertools",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "partial_charge_settings.number_of_conformers",
+      "label": "Number of conformers",
+      "group": "Partial Charge",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Number Of Conformers",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": null,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "partial_charge_settings.nagl_model",
+      "label": "Nagl model",
+      "group": "Partial Charge",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Nagl Model",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": null,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "restraint_settings.K_r",
+      "label": "K r",
+      "group": "Restraints",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "kilojoule_per_mole / nanometer ** 2",
+      "default": "4184.0 kilojoule_per_mole / nanometer ** 2",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "restraint_settings.K_thetaA",
+      "label": "K thetaa",
+      "group": "Restraints",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "kilojoule_per_mole / radian ** 2",
+      "default": "334.72 kilojoule_per_mole / radian ** 2",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "restraint_settings.K_thetaB",
+      "label": "K thetab",
+      "group": "Restraints",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "kilojoule_per_mole / radian ** 2",
+      "default": "334.72 kilojoule_per_mole / radian ** 2",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "restraint_settings.K_phiA",
+      "label": "K phia",
+      "group": "Restraints",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "kilojoule_per_mole / radian ** 2",
+      "default": "334.72 kilojoule_per_mole / radian ** 2",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "restraint_settings.K_phiB",
+      "label": "K phib",
+      "group": "Restraints",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "kilojoule_per_mole / radian ** 2",
+      "default": "334.72 kilojoule_per_mole / radian ** 2",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "restraint_settings.K_phiC",
+      "label": "K phic",
+      "group": "Restraints",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "kilojoule_per_mole / radian ** 2",
+      "default": "334.72 kilojoule_per_mole / radian ** 2",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "restraint_settings.host_selection",
+      "label": "Host selection",
+      "group": "Restraints",
+      "schema": {
+        "default": "backbone",
+        "title": "Host Selection",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "backbone",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "restraint_settings.dssp_filter",
+      "label": "Dssp filter",
+      "group": "Restraints",
+      "schema": {
+        "default": true,
+        "title": "Dssp Filter",
+        "type": "boolean",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": true,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "restraint_settings.rmsf_cutoff",
+      "label": "Rmsf cutoff",
+      "group": "Restraints",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "nanometer",
+      "default": "0.1 nanometer",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "restraint_settings.host_min_distance",
+      "label": "Host min distance",
+      "group": "Restraints",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "nanometer",
+      "default": "0.5 nanometer",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "restraint_settings.host_max_distance",
+      "label": "Host max distance",
+      "group": "Restraints",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "nanometer",
+      "default": "1.5 nanometer",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "restraint_settings.anchor_finding_strategy",
+      "label": "Anchor finding strategy",
+      "group": "Restraints",
+      "schema": {
+        "default": "bonded",
+        "enum": [
+          "multi-residue",
+          "bonded"
+        ],
+        "title": "Anchor Finding Strategy",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "bonded",
+      "common": false,
+      "description": ""
+    }
+  ],
+  "schema": {
+    "$defs": {
+      "ABFEPreEquilOutputSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "output_indices": {
+            "default": "all",
+            "title": "Output Indices",
+            "type": "string"
+          },
+          "checkpoint_interval": {
+            "title": "Checkpoint Interval",
+            "type": "number"
+          },
+          "checkpoint_storage_filename": {
+            "default": "checkpoint.chk",
+            "title": "Checkpoint Storage Filename",
+            "type": "string"
+          },
+          "forcefield_cache": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "db.json",
+            "title": "Forcefield Cache"
+          },
+          "production_trajectory_filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "production_equil.xtc",
+            "title": "Production Trajectory Filename"
+          },
+          "trajectory_write_interval": {
+            "title": "Trajectory Write Interval",
+            "type": "number"
+          },
+          "preminimized_structure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "system.pdb",
+            "title": "Preminimized Structure"
+          },
+          "minimized_structure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "minimized.pdb",
+            "title": "Minimized Structure"
+          },
+          "equil_nvt_structure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "equil_nvt_structure.pdb",
+            "title": "Equil Nvt Structure"
+          },
+          "equil_npt_structure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "equil_npt_structure.pdb",
+            "title": "Equil Npt Structure"
+          },
+          "log_output": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "production_equil_simulation.log",
+            "title": "Log Output"
+          }
+        },
+        "title": "ABFEPreEquilOutputSettings",
+        "type": "object"
+      },
+      "AlchemicalSettings": {
+        "additionalProperties": false,
+        "description": "Alchemical settings for Protocols which use the\nAbsoluteAlchemicalFactory.",
+        "properties": {
+          "disable_alchemical_dispersion_correction": {
+            "default": false,
+            "title": "Disable Alchemical Dispersion Correction",
+            "type": "boolean"
+          },
+          "annihilate_sterics": {
+            "default": false,
+            "title": "Annihilate Sterics",
+            "type": "boolean"
+          },
+          "softcore_alpha": {
+            "default": 0.5,
+            "title": "Softcore Alpha",
+            "type": "number"
+          },
+          "softcore_a": {
+            "default": 1.0,
+            "title": "Softcore A",
+            "type": "number"
+          },
+          "softcore_b": {
+            "default": 1.0,
+            "title": "Softcore B",
+            "type": "number"
+          },
+          "softcore_c": {
+            "default": 6.0,
+            "title": "Softcore C",
+            "type": "number"
+          }
+        },
+        "title": "AlchemicalSettings",
+        "type": "object"
+      },
+      "BaseRestraintSettings": {
+        "additionalProperties": false,
+        "description": "Base class for RestraintSettings objects.",
+        "properties": {},
+        "title": "BaseRestraintSettings",
+        "type": "object"
+      },
+      "IntegratorSettings": {
+        "additionalProperties": false,
+        "description": "Settings for the `LangevinDynamicsMove integrator <https://openmmtools.readthedocs.io/en/latest/api/generated/openmmtools.mcmc.LangevinDynamicsMove.html>`_.\n\nNote\n----\nFor some Protocols, an MC \"move\" (e.g. replica exchange swap) is applied\nat a given frequency. In most Protocols the move frequency is defined in\n``MultiStateSimulationSettings.time_per_iteration``.",
+        "properties": {
+          "timestep": {
+            "title": "Timestep",
+            "type": "number"
+          },
+          "langevin_collision_rate": {
+            "title": "Langevin Collision Rate",
+            "type": "number"
+          },
+          "reassign_velocities": {
+            "default": false,
+            "title": "Reassign Velocities",
+            "type": "boolean"
+          },
+          "n_restart_attempts": {
+            "default": 20,
+            "title": "N Restart Attempts",
+            "type": "integer"
+          },
+          "constraint_tolerance": {
+            "default": 1e-06,
+            "title": "Constraint Tolerance",
+            "type": "number"
+          },
+          "barostat_frequency": {
+            "title": "Barostat Frequency",
+            "type": "number"
+          },
+          "remove_com": {
+            "default": false,
+            "title": "Remove Com",
+            "type": "boolean"
+          }
+        },
+        "title": "IntegratorSettings",
+        "type": "object"
+      },
+      "LambdaSettings": {
+        "additionalProperties": false,
+        "description": "Lambda schedule settings.\n\nDefines lists of floats to control various aspects of the alchemical\ntransformation.\n\nNotes\n-----\n* In all cases a lambda value of 0 defines the system in state A, whilst\n  a value of 1 defines the system in state B. In an absolute transformation,\n  state A means a fully interacting ligand without any restraints applied,\n  and state B means a fully non-interacting ligand, with optional restraints\n  applied.\n* ``lambda_elec``, ``lambda_vdw``, and ``lambda_restraints`` must all be of\n  the same length, defining all the windows of the transformation.",
+        "properties": {
+          "lambda_elec": {
+            "default": [
+              0.0,
+              0.25,
+              0.5,
+              0.75,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ],
+            "items": {
+              "type": "number"
+            },
+            "title": "Lambda Elec",
+            "type": "array"
+          },
+          "lambda_vdw": {
+            "default": [
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.05,
+              0.1,
+              0.2,
+              0.3,
+              0.4,
+              0.5,
+              0.6,
+              0.65,
+              0.7,
+              0.75,
+              0.8,
+              0.85,
+              0.9,
+              0.95,
+              1.0
+            ],
+            "items": {
+              "type": "number"
+            },
+            "title": "Lambda Vdw",
+            "type": "array"
+          },
+          "lambda_restraints": {
+            "default": [
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "items": {
+              "type": "number"
+            },
+            "title": "Lambda Restraints",
+            "type": "array"
+          }
+        },
+        "title": "LambdaSettings",
+        "type": "object"
+      },
+      "MDSimulationSettings": {
+        "additionalProperties": false,
+        "description": "Settings for simulation control for plain MD simulations",
+        "properties": {
+          "minimization_steps": {
+            "default": 5000,
+            "title": "Minimization Steps",
+            "type": "integer"
+          },
+          "equilibration_length": {
+            "title": "Equilibration Length",
+            "type": "number"
+          },
+          "production_length": {
+            "title": "Production Length",
+            "type": "number"
+          },
+          "equilibration_length_nvt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equilibration Length Nvt"
+          }
+        },
+        "required": [
+          "equilibration_length",
+          "production_length",
+          "equilibration_length_nvt"
+        ],
+        "title": "MDSimulationSettings",
+        "type": "object"
+      },
+      "MultiStateOutputSettings": {
+        "additionalProperties": false,
+        "description": "Settings for MultiState simulation output settings,\nwriting to disk, etc...",
+        "properties": {
+          "output_indices": {
+            "default": "not water",
+            "title": "Output Indices",
+            "type": "string"
+          },
+          "checkpoint_interval": {
+            "title": "Checkpoint Interval",
+            "type": "number"
+          },
+          "checkpoint_storage_filename": {
+            "default": "checkpoint.chk",
+            "title": "Checkpoint Storage Filename",
+            "type": "string"
+          },
+          "forcefield_cache": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "db.json",
+            "title": "Forcefield Cache"
+          },
+          "output_filename": {
+            "default": "simulation.nc",
+            "title": "Output Filename",
+            "type": "string"
+          },
+          "output_structure": {
+            "default": "hybrid_system.pdb",
+            "title": "Output Structure",
+            "type": "string"
+          },
+          "positions_write_frequency": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Positions Write Frequency"
+          },
+          "velocities_write_frequency": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Velocities Write Frequency"
+          }
+        },
+        "title": "MultiStateOutputSettings",
+        "type": "object"
+      },
+      "MultiStateSimulationSettings": {
+        "additionalProperties": false,
+        "description": "Settings for simulation control for multistate simulations,\nincluding simulation length and details of the alchemical sampler.",
+        "properties": {
+          "minimization_steps": {
+            "default": 5000,
+            "title": "Minimization Steps",
+            "type": "integer"
+          },
+          "equilibration_length": {
+            "title": "Equilibration Length",
+            "type": "number"
+          },
+          "production_length": {
+            "title": "Production Length",
+            "type": "number"
+          },
+          "sampler_method": {
+            "default": "repex",
+            "title": "Sampler Method",
+            "type": "string"
+          },
+          "time_per_iteration": {
+            "title": "Time Per Iteration",
+            "type": "number"
+          },
+          "real_time_analysis_interval": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Real Time Analysis Interval"
+          },
+          "early_termination_target_error": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Early Termination Target Error"
+          },
+          "real_time_analysis_minimum_time": {
+            "title": "Real Time Analysis Minimum Time",
+            "type": "number"
+          },
+          "sams_flatness_criteria": {
+            "default": "logZ-flatness",
+            "title": "Sams Flatness Criteria",
+            "type": "string"
+          },
+          "sams_gamma0": {
+            "default": 1.0,
+            "title": "Sams Gamma0",
+            "type": "number"
+          },
+          "n_replicas": {
+            "default": 11,
+            "title": "N Replicas",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "equilibration_length",
+          "production_length"
+        ],
+        "title": "MultiStateSimulationSettings",
+        "type": "object"
+      },
+      "OpenFFPartialChargeSettings": {
+        "additionalProperties": false,
+        "description": "Settings for controlling partial charge assignment using the OpenFF tooling",
+        "properties": {
+          "partial_charge_method": {
+            "default": "am1bcc",
+            "enum": [
+              "am1bcc",
+              "am1bccelf10",
+              "nagl",
+              "espaloma"
+            ],
+            "title": "Partial Charge Method",
+            "type": "string"
+          },
+          "off_toolkit_backend": {
+            "default": "ambertools",
+            "enum": [
+              "ambertools",
+              "openeye",
+              "rdkit"
+            ],
+            "title": "Off Toolkit Backend",
+            "type": "string"
+          },
+          "number_of_conformers": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Number Of Conformers"
+          },
+          "nagl_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Nagl Model"
+          }
+        },
+        "title": "OpenFFPartialChargeSettings",
+        "type": "object"
+      },
+      "OpenMMEngineSettings": {
+        "additionalProperties": false,
+        "description": "OpenMM MD engine settings",
+        "properties": {
+          "compute_platform": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "cuda",
+            "title": "Compute Platform"
+          },
+          "gpu_device_index": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Gpu Device Index"
+          }
+        },
+        "title": "OpenMMEngineSettings",
+        "type": "object"
+      },
+      "OpenMMSolvationSettings": {
+        "additionalProperties": false,
+        "description": "Settings for controlling how a system is solvated using OpenMM tooling.\n\nDefining the number of waters\n-----------------------------\n\nThe number of waters is controlled by either:\n  a) defining a solvent padding (``solvent_padding``) in combination\n     with a box shape\n  b) defining the number of solvent molecules\n     (``number_of_solvent_molecules``)\n     alongside the box shape (``box_shape``)\n  c) defining the box directly either through the box vectors\n     (``box_vectors``) or rectangular box lengths (``box_size``)\n\nWhen using ``solvent_padding``, ``box_vectors``, or ``box_size``,\nthe exact number of waters added is determined automatically by OpenMM\nthrough :meth:`openmm.app.Modeller.addSolvent` internal heuristics.\nBriefly, the necessary volume required by a single water is estimated\nand then the defined target cell is packed with waters avoiding clashes\nwith existing solutes and box edges.\n\n\nDefining the periodic cell size\n-------------------------------\n\nThe periodic cell size is defined by one, and only one, of the following:\n  * ``solvent_padding`` in combination with ``box_shape``,\n  * ``number_of_solvent_molecules`` in combination with ``box_shape``,\n  * ``box_vectors``,\n  * ``box_size``\n\nWhen using ``number_of_solvent_molecules``, the size of the cell is\ndefined by :meth:`openmm.app.Modeller.addSolvent` internal heuristics,\nautomatically selecting a padding value that is large enough to contain\nthe number of waters based on a geometric estimate of the volume required\nby each water molecule.\n\n\nDefining the periodic cell shape\n---------------------------------\n\nThe periodic cell shape is defined by one, and only one, of the following:\n  * ``box_shape``,\n  * ``box_vectors``,\n  * ``box_size``\n\nDefault settings will create a cubic box, although more space efficient\nshapes (e.g. ``dodecahedrons``) are recommended to improve simulation\nperformance.\n\n\nNotes\n-----\n* The number of water molecules added will be affected by the number of\n  ions defined in SolventComponent. For example, the value of\n  ``number_of_solvent_molecules`` is the sum of the number of counterions\n  added and the number of water molecules added.\n* Solvent addition does not account for any pre-existing waters explicitly\n  defined in the :class:`openfe.ChemicalSystem`. Any waters will be added\n  in addition to those pre-existing waters.\n* No solvation will happen if a SolventComponent is not passed.\n\n\nSee Also\n--------\n:mod:`openmm.app.Modeller`\nBase class for SolvationSettings objects",
+        "properties": {
+          "solvent_model": {
+            "default": "tip3p",
+            "enum": [
+              "tip3p",
+              "spce",
+              "tip4pew",
+              "tip5p"
+            ],
+            "title": "Solvent Model",
+            "type": "string"
+          },
+          "solvent_padding": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Solvent Padding"
+          },
+          "box_shape": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cube",
+                  "dodecahedron",
+                  "octahedron"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "dodecahedron",
+            "title": "Box Shape"
+          },
+          "number_of_solvent_molecules": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Number Of Solvent Molecules"
+          },
+          "box_vectors": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Box Vectors"
+          },
+          "box_size": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Box Size"
+          }
+        },
+        "title": "OpenMMSolvationSettings",
+        "type": "object"
+      },
+      "OpenMMSystemGeneratorFFSettings": {
+        "additionalProperties": false,
+        "description": "Parameters to set up the force field with OpenMM ForceFields\n\n.. note::\n   Currently, this stores what is needed for the\n   :class:`openmmforcefields.system_generators.SystemGenerator` signature.\n   See the `OpenMMForceField SystemGenerator documentation`_ for more details.\n\n\n.. _`OpenMMForceField SystemGenerator documentation`:\n   https://github.com/openmm/openmmforcefields#automating-force-field-management-with-systemgenerator",
+        "properties": {
+          "constraints": {
+            "anyOf": [
+              {
+                "enum": [
+                  "hbonds",
+                  "allbonds",
+                  "hangles"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "hbonds",
+            "title": "Constraints"
+          },
+          "rigid_water": {
+            "default": true,
+            "title": "Rigid Water",
+            "type": "boolean"
+          },
+          "hydrogen_mass": {
+            "default": 3.0,
+            "title": "Hydrogen Mass",
+            "type": "number"
+          },
+          "forcefields": {
+            "default": [
+              "amber/ff14SB.xml",
+              "amber/tip3p_standard.xml",
+              "amber/tip3p_HFE_multivalent.xml",
+              "amber/phosaa10.xml"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "title": "Forcefields",
+            "type": "array"
+          },
+          "small_molecule_forcefield": {
+            "default": "openff-2.2.1",
+            "title": "Small Molecule Forcefield",
+            "type": "string"
+          },
+          "nonbonded_method": {
+            "default": "PME",
+            "title": "Nonbonded Method",
+            "type": "string"
+          },
+          "nonbonded_cutoff": {
+            "description": "Cutoff value for short range nonbonded interactions in nm. Compatible units will be converted to nm.",
+            "title": "Nonbonded Cutoff",
+            "type": "number"
+          }
+        },
+        "title": "OpenMMSystemGeneratorFFSettings",
+        "type": "object"
+      },
+      "ThermoSettings": {
+        "additionalProperties": false,
+        "description": "Settings for thermodynamic parameters.\n\n.. note::\n   No checking is done to ensure a valid thermodynamic ensemble is possible.",
+        "properties": {
+          "temperature": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Simulation temperature in Kelvin. Compatible units will be converted to Kelvin. NOTE: celsius must be input as ``Quantity(<magnitude>, 'celsius')``. See https://pint.readthedocs.io/en/stable/user/nonmult.html for more information.",
+            "title": "Temperature"
+          },
+          "pressure": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Simulation pressure in bar. Compatible units will be converted to bar.",
+            "title": "Pressure"
+          },
+          "ph": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Simulation pH.",
+            "title": "Ph"
+          },
+          "redox_potential": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Simulation redox potential in millivolts (mV). Compatible units will be converted to mV.",
+            "title": "Redox Potential"
+          }
+        },
+        "title": "ThermoSettings",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "description": "Configuration object for ``AbsoluteBindingPProtocol``\n\nSee Also\n--------\nopenfe.protocols.openmm_afe.AbsoluteBindingProtocol",
+    "properties": {
+      "protocol_repeats": {
+        "title": "Protocol Repeats",
+        "type": "integer"
+      },
+      "forcefield_settings": {
+        "$ref": "#/$defs/OpenMMSystemGeneratorFFSettings"
+      },
+      "thermo_settings": {
+        "$ref": "#/$defs/ThermoSettings"
+      },
+      "solvent_solvation_settings": {
+        "$ref": "#/$defs/OpenMMSolvationSettings"
+      },
+      "complex_solvation_settings": {
+        "$ref": "#/$defs/OpenMMSolvationSettings"
+      },
+      "alchemical_settings": {
+        "$ref": "#/$defs/AlchemicalSettings"
+      },
+      "complex_lambda_settings": {
+        "$ref": "#/$defs/LambdaSettings"
+      },
+      "solvent_lambda_settings": {
+        "$ref": "#/$defs/LambdaSettings"
+      },
+      "engine_settings": {
+        "$ref": "#/$defs/OpenMMEngineSettings"
+      },
+      "integrator_settings": {
+        "$ref": "#/$defs/IntegratorSettings"
+      },
+      "complex_equil_simulation_settings": {
+        "$ref": "#/$defs/MDSimulationSettings"
+      },
+      "complex_simulation_settings": {
+        "$ref": "#/$defs/MultiStateSimulationSettings"
+      },
+      "solvent_equil_simulation_settings": {
+        "$ref": "#/$defs/MDSimulationSettings"
+      },
+      "solvent_simulation_settings": {
+        "$ref": "#/$defs/MultiStateSimulationSettings"
+      },
+      "complex_equil_output_settings": {
+        "$ref": "#/$defs/ABFEPreEquilOutputSettings"
+      },
+      "complex_output_settings": {
+        "$ref": "#/$defs/MultiStateOutputSettings"
+      },
+      "solvent_equil_output_settings": {
+        "$ref": "#/$defs/ABFEPreEquilOutputSettings"
+      },
+      "solvent_output_settings": {
+        "$ref": "#/$defs/MultiStateOutputSettings"
+      },
+      "partial_charge_settings": {
+        "$ref": "#/$defs/OpenFFPartialChargeSettings"
+      },
+      "restraint_settings": {
+        "$ref": "#/$defs/BaseRestraintSettings"
+      }
+    },
+    "required": [
+      "protocol_repeats",
+      "forcefield_settings",
+      "thermo_settings",
+      "solvent_solvation_settings",
+      "complex_solvation_settings",
+      "alchemical_settings",
+      "complex_lambda_settings",
+      "solvent_lambda_settings",
+      "engine_settings",
+      "integrator_settings",
+      "complex_equil_simulation_settings",
+      "complex_simulation_settings",
+      "solvent_equil_simulation_settings",
+      "solvent_simulation_settings",
+      "complex_equil_output_settings",
+      "complex_output_settings",
+      "solvent_equil_output_settings",
+      "solvent_output_settings",
+      "partial_charge_settings",
+      "restraint_settings"
+    ],
+    "title": "AbsoluteBindingSettings",
+    "type": "object"
+  },
+  "warnings": []
+}

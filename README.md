@@ -231,6 +231,46 @@ Install matching updated core and FEP workers (including the Slurm environment p
 These are coordinated unreleased source changes; already running processes retain
 their original reporting. No new configuration fields are required.
 
+### ABFE workbench settings and recorded analysis (unreleased)
+
+The shared Inputs → Method → Compute → Review flow now provides typed protocol
+settings rather than requiring JSON edits. Method separates complex/solvent
+pre-equilibration from alchemical sampling. Only independent repeats, complex and
+solvent production time per replica, and temperature are initially visible. All
+remaining protocol controls, including equilibration, samplers, force fields,
+restraints, lambda tables and JSON, start inside a collapsed Advanced simulation
+settings section. Search and changed-only filtering reveal matching groups;
+changed hidden values have a visible Review changes link. Charge assignment,
+input repair and execution options also start collapsed. All native settings,
+defaults, overrides and resets remain available. Unit symbols
+retain their correct case. Imported override literals are retained until edited.
+The linked lambda tables/plots edit all three components together and explicitly
+update replica counts; independent protocol repeats are a separate setting.
+
+When OpenFE is installed on the GUI server, its models are authoritative, using
+CADDForge's existing ABFE defaults. Otherwise the bundled OpenFE 1.9.1 reference
+catalogue is identified explicitly and full native validation is deferred. Workers
+verify the reviewed OpenFE version before preparing science. Rebuild the GUI/core/
+FEP installations and Slurm environment together; existing running jobs are unchanged.
+No published release or default scientific protocol change is implied. Reference
+metadata attribution and MIT licence texts are retained under
+[`reference_licenses`](src/cadd_fep/openfe_abfe/reference_licenses/NOTICE.md).
+
+Result views distinguish authoritative overall binding free energy and OpenFE's
+reported between-repeat spread from leg MBAR errors and standard-state corrections.
+A single repeat's zero spread is explicitly qualified. Per-leg/repeat views use
+native identities and show recorded forward/reverse curves (bands are the recorded
+±MBAR errors, not an invented confidence level), overlap/exchange heatmaps and any
+recorded prepared structure. Complete curve/matrix CSVs and original outputs remain
+available. Diagnostics are normalized in the worker, with bounded views in the web
+server. Missing diagnostics and partial outcomes are explicit; preparation-only jobs
+do not claim a binding free energy. Legacy jobs retain bounded summary/File fallback.
+
+Custom force-field XML Includes are retained together with verified content copies;
+allocated workers stage required structures and custom XML on scratch. The canonical
+transformation retains durable XML references, while its execution variant uses the
+local copies. These are path changes only, preserving scientific parameter values.
+
 ## Tool: `openfe-rbfe-septop`
 
 ### What it does
