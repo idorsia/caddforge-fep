@@ -104,20 +104,20 @@ def _shebang_interpreter(shebang: str, cwd: Path | None) -> Path | None:
         return None
     parts = shebang[2:].split()
     if len(parts) == 1 and Path(parts[0]).is_absolute():
-        return Path(parts[0]).resolve()
+        return Path(parts[0]).absolute()
     if len(parts) != 2 or parts[0] not in {"/usr/bin/env", "/bin/env"}:
         return None
     program = parts[1]
     if program.startswith("-") or "=" in program:
         return None
     executable = _worker_executable(program, cwd)
-    return Path(executable).resolve() if executable is not None else None
+    return Path(executable).absolute() if executable is not None else None
 
 
 def observed_command(
     command: list[str], *, cwd: Path | None = None
 ) -> tuple[list[str], str | None]:
-    """Instrument only the same interpreter that the selected CLI already uses."""
+    """Qualify the interpreter selected by the native console launcher."""
     executable = _worker_executable(command[0], cwd)
     if executable is None:
         return command, "OpenFE executable is not available for progress qualification"
@@ -130,11 +130,18 @@ def observed_command(
                 command,
                 "Cannot identify the OpenFE interpreter; preserving original execution",
             )
-        if interpreter != Path(sys.executable).resolve():
-            return (
-                command,
-                "External OpenFE interpreter differs; preserving its original execution",
-            )
+
+        # A symlink alone does not create a new environment; pyvenv.cfg does.
+        def identity(path: Path) -> tuple[Path, Path | None]:
+            environment = path.parent.parent
+            return path.resolve(), environment if (
+                environment / "pyvenv.cfg"
+            ).is_file() else None
+
+        if identity(interpreter) != identity(Path(sys.executable).absolute()):
+            from .external_launcher import external_command
+
+            return external_command(command, executable, interpreter, cwd)
         reason = compatibility_reason()
         if reason is not None:
             return command, reason
