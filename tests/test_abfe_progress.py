@@ -51,9 +51,10 @@ def test_qualification_and_interpreter_fallback_do_not_replace_external_engine(
 def test_packed_env_shebang_resolves_the_same_python(
     tmp_path, monkeypatch, env_launcher, program
 ):
+    base_python = str(Path(sys._base_executable).resolve())
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    (bindir / program).symlink_to(sys._base_executable)
+    (bindir / program).symlink_to(base_python)
     executable = bindir / "openfe"
     executable.write_text(
         f"#!{env_launcher} {program}\nimport sys; print(sys.executable)\n"
@@ -63,11 +64,11 @@ def test_packed_env_shebang_resolves_the_same_python(
     monkeypatch.setattr(progress, "compatibility_reason", lambda: None)
     monkeypatch.setattr(progress, "_launcher_available", lambda cwd, executable: True)
     # Exercise PATH/shebang resolution independently of the pytest venv.
-    monkeypatch.setattr(progress, "sys", SimpleNamespace(executable=sys._base_executable))
+    monkeypatch.setattr(progress, "sys", SimpleNamespace(executable=base_python))
     command = ["openfe", "quickrun", "input.json", "--extra", "literal"]
     observed, reason = progress.observed_command(command, cwd=tmp_path)
     assert reason is None
-    assert observed[:2] == [sys._base_executable, "-c"]
+    assert observed[:2] == [base_python, "-c"]
     assert observed[3:] == command[1:]
     original = subprocess.run(
         [str(executable)], cwd=tmp_path, check=True, capture_output=True, text=True
@@ -81,13 +82,14 @@ def test_packed_env_shebang_resolves_the_same_python(
 def test_env_shebang_uses_the_child_working_directory_for_relative_path(
     tmp_path, monkeypatch, env_program
 ):
+    base_python = str(Path(sys._base_executable).resolve())
     caller, worker, launcher = [
         tmp_path / name for name in ("caller", "worker", "launcher")
     ]
     for directory in (caller, worker, launcher):
         directory.mkdir()
         (directory / "engines").mkdir()
-    (worker / "engines/python-eta-test").symlink_to(sys._base_executable)
+    (worker / "engines/python-eta-test").symlink_to(base_python)
     (caller / "engines/python-eta-test").write_text("different interpreter")
     script = launcher / "openfe"
     script.write_text(
@@ -98,7 +100,7 @@ def test_env_shebang_uses_the_child_working_directory_for_relative_path(
     monkeypatch.setenv("PATH", str(launcher) + os.pathsep + "engines")
     monkeypatch.setattr(progress, "compatibility_reason", lambda: None)
     monkeypatch.setattr(progress, "_launcher_available", lambda cwd, executable: True)
-    monkeypatch.setattr(progress, "sys", SimpleNamespace(executable=sys._base_executable))
+    monkeypatch.setattr(progress, "sys", SimpleNamespace(executable=base_python))
     assert progress.observed_command(["openfe", "quickrun"], cwd=worker)[1] is None
     result = subprocess.run(
         [str(script)], cwd=worker, check=True, capture_output=True, text=True
