@@ -1,4 +1,4 @@
-"""Version-qualified, observational OpenFE production progress."""
+"""Capability-checked, observational OpenFE production progress."""
 
 from __future__ import annotations
 
@@ -24,37 +24,87 @@ logger = logging.getLogger(__name__)
 PATH_ENV = "CADDFORGE_ABFE_TELEMETRY"
 INVOCATION_ENV = "CADDFORGE_ENGINE_INVOCATION"
 INTERVAL_ENV = "CADDFORGE_ENGINE_PROGRESS_INTERVAL"
-QUALIFIED = {"openfe": "1.9.1", "gufe": "1.8.0", "openmmtools": "0.25.3"}
 
 
 def compatibility_reason(*, signatures: bool = True) -> str | None:
     """Unqualified reporting never prevents the original engine from running."""
     try:
-        if any(version(package) != expected for package, expected in QUALIFIED.items()):
-            return "OpenFE progress adapter is not qualified for these engine versions"
-        if signatures:
-            from gufe.protocols.protocolunit import ProtocolUnit
-            from openmmtools.multistate import MultiStateSampler
-
-            if tuple(
-                inspect.signature(MultiStateSampler._update_timing).parameters
-            ) != (
-                "self",
-                "iteration_time",
-                "partial_total_time",
-                "run_initial_iteration",
-                "iteration_limit",
-            ) or tuple(inspect.signature(ProtocolUnit.execute).parameters) != (
-                "self",
-                "context",
-                "raise_error",
-                "inputs",
-            ):
-                return "OpenFE progress adapter method signatures do not match"
+        if not signatures:
+            return None
+        from gufe.protocols.protocolunit import ProtocolUnit
+        parameters = inspect.signature(ProtocolUnit.execute).parameters
+        if not {"self", "context", "raise_error"} <= parameters.keys():
+            return "OpenFE unit execution interface is unavailable"
     except Exception:
-        logger.exception("Unable to qualify OpenFE telemetry")
-        return "OpenFE progress adapter dependencies are unavailable"
+        return "OpenFE unit execution dependencies are unavailable"
     return None
+
+
+def timing_signature() -> inspect.Signature:
+    """Return the supported timing interface, independently of stage reporting."""
+    from openmmtools.multistate import MultiStateSampler
+    signature = inspect.signature(MultiStateSampler._update_timing)
+    required = {"self", "iteration_time", "partial_total_time",
+                "run_initial_iteration", "iteration_limit"}
+    if not required <= signature.parameters.keys():
+        raise ValueError("Production timing parameters are unavailable")
+    return signature
+
+
+def qualify_observer() -> dict[str, Any]:
+    """Check mechanics in an isolated CPU subprocess; retain guarded fallback."""
+    from caddforge.core import engine_progress
+    from caddforge.core.engine_qualification import cached_probe, source_fingerprint
+    try:
+        timing_signature()
+    except Exception as exc:
+        return {"status": "incompatible", "reason": str(exc)}
+    try:
+        import importlib.util
+        import time
+        started = time.monotonic()
+        roots = [Path(importlib.util.find_spec(name).origin).parent
+                 for name in ("openfe", "openfecli", "gufe", "openmmtools", "openmm")]
+        versions = {name: version(name) for name in ("openfe", "gufe", "openmmtools", "openmm", "numpy", "scipy", "netCDF4")}
+        files = [path for directory in roots for path in directory.rglob("*.py")]
+        files += [Path(sys.executable).resolve(), Path(__file__), Path(engine_progress.__file__),
+                  Path(engine_progress.__file__).with_name("engine_qualification.py"),
+                  Path(engine_progress.__file__).with_name("processes.py"),
+                  Path(engine_progress.__file__).with_name("filesystem.py"),
+                  Path(__file__).with_name("probe.py")]
+        fingerprint = source_fingerprint(files, versions)
+        bootstrap = (
+            "import sys,types,importlib.util,runpy; "
+            f"sys.path[0]={sys.path[0]!r}; "
+            "pkg=types.ModuleType('caddforge_observer_core'); "
+            f"pkg.__path__={[str(Path(engine_progress.__file__).parent)]!r}; "
+            "sys.modules[pkg.__name__]=pkg; "
+            f"spec=importlib.util.spec_from_file_location('caddforge_abfe_observer',{str(Path(__file__).resolve())!r}); "
+            "module=importlib.util.module_from_spec(spec); sys.modules[spec.name]=module; spec.loader.exec_module(module); "
+            f"runpy.run_path({str(Path(__file__).with_name('probe.py').resolve())!r},run_name='__main__')"
+        )
+        result = cached_probe(fingerprint, [sys.executable, "-c", bootstrap],
+                              timeout=max(.01, 30 - (time.monotonic() - started)))
+        result.update(versions=versions, fingerprint=fingerprint)
+        return result
+    except Exception as exc:
+        return {"status": "inconclusive", "reason": str(exc)}
+
+
+@contextmanager
+def qualified_observation(writer: EngineTelemetry) -> Iterator[None]:
+    """Record qualification and install only compatible observational hooks."""
+    result = qualify_observer()
+    logger.log(logging.INFO if result["status"] == "passed" else logging.WARNING,
+               "OpenFE telemetry qualification: %s", result)
+    if writer.path is not None:
+        try:
+            from caddforge.core.filesystem import atomic_write_json
+            atomic_write_json(writer.path.with_suffix(".qualification.json"), result)
+        except Exception:
+            logger.warning("Unable to retain optional telemetry qualification", exc_info=True)
+    with observe_openfe(writer, timing_enabled=result["status"] != "incompatible"):
+        yield
 
 
 def _launcher_available(cwd: Path | None, executable: str) -> bool:
@@ -168,8 +218,9 @@ def observed_command(
 class OpenFEObserver:
     """Copy existing unit identities and production timing into local sidecars."""
 
-    def __init__(self, writer: EngineTelemetry) -> None:
+    def __init__(self, writer: EngineTelemetry, *, timing_enabled: bool = True) -> None:
         self.writer = writer
+        self.timing_enabled = timing_enabled
         self.active: ContextVar[dict | None] = ContextVar(
             "caddforge_openfe_unit", default=None
         )
@@ -233,7 +284,9 @@ class OpenFEObserver:
             kind="stage",
             stage_id=identity,
             stage=f"{name} · {role}",
-            reason="Live counters unavailable during setup, equilibration or analysis",
+            reason=("Production timing unavailable; see telemetry qualification"
+                    if role == "simulation" and not self.timing_enabled else
+                    "Live counters unavailable during setup, equilibration or analysis"),
         )
         self.tasks(total_legs)
         return record
@@ -280,7 +333,7 @@ class OpenFEObserver:
 
     def timing(self, sampler: Any, elapsed: float, initial: int, limit: int) -> None:
         state = self.active.get()
-        if state is None or state["role"] != "simulation":
+        if state is None or state["role"] != "simulation" or not self.timing_enabled:
             return
         sample = {
             "kind": "sample",
@@ -294,20 +347,48 @@ class OpenFEObserver:
             "eta_kind": "maximum-duration" if state["maximum"] else "stage",
             "summary": f"Current {state['leg']} production only; failed unit attempts: {self.failed_attempts}",
         }
+        from caddforge.core.engine_progress import validate_measurement
+        try:
+            current, total, baseline, seconds = validate_measurement(sample)
+            if current <= baseline:
+                return
+            previous = state.get("measurement")
+            if previous is not None:
+                old_current, old_total, old_baseline, old_seconds = previous
+                if (total != old_total or baseline != old_baseline or
+                        current < old_current or seconds < old_seconds):
+                    raise ValueError("Production measurements changed bounds or regressed")
+                if current == old_current:
+                    return
+            state["measurement"] = (current, total, baseline, seconds)
+            if previous is None:
+                self.writer.emit(force=True, kind="stage",
+                                 stage_id=sample["stage_id"] + "/validating",
+                                 stage=sample["stage"],
+                                 reason="Waiting for two advancing production measurements")
+                return
+        except (ValueError, TypeError, KeyError) as exc:
+            self.timing_enabled = False
+            state.pop("last_sample", None)
+            self.writer.emit(force=True, kind="stage",
+                             stage_id=sample["stage_id"] + "/unavailable",
+                             stage=sample["stage"], reason=str(exc))
+            logger.warning("OpenFE timing disabled: %s", exc)
+            return
         state["last_sample"] = sample
         self.writer.emit(force=sampler.iteration == limit, **sample)
 
 
 @contextmanager
-def observe_openfe(writer: EngineTelemetry) -> Iterator[None]:
+def observe_openfe(writer: EngineTelemetry, *, timing_enabled: bool = True) -> Iterator[None]:
     """Delegate every original call exactly once, restoring methods on all exits."""
     from gufe.protocols.protocolunit import ProtocolUnit
     from openmmtools.multistate import MultiStateSampler
 
-    observer = OpenFEObserver(writer)
+    observer = OpenFEObserver(writer, timing_enabled=timing_enabled)
     original_execute, original_timing = (
         ProtocolUnit.execute,
-        MultiStateSampler._update_timing,
+        getattr(MultiStateSampler, "_update_timing", None),
     )
 
     @wraps(original_execute)
@@ -322,35 +403,36 @@ def observe_openfe(writer: EngineTelemetry) -> Iterator[None]:
         finally:
             observer.active.reset(token)
 
+    signature = inspect.signature(original_timing) if original_timing is not None else None
+
     @wraps(original_timing)
-    def timing(
-        sampler,
-        iteration_time,
-        partial_total_time,
-        run_initial_iteration,
-        iteration_limit,
-    ):
-        result = original_timing(
-            sampler,
-            iteration_time,
-            partial_total_time,
-            run_initial_iteration,
-            iteration_limit,
-        )
-        observer.safe(
-            observer.timing,
-            sampler,
-            partial_total_time,
-            run_initial_iteration,
-            iteration_limit,
-        )
+    def timing(sampler, *args, **kwargs):
+        result = original_timing(sampler, *args, **kwargs)
+        def observe():
+            try:
+                bound = signature.bind(sampler, *args, **kwargs)
+                bound.apply_defaults()
+                values = bound.arguments
+                observer.timing(sampler, values["partial_total_time"],
+                                values["run_initial_iteration"], values["iteration_limit"])
+            except Exception as exc:
+                observer.timing_enabled = False
+                state = observer.active.get()
+                if state is not None:
+                    state.pop("last_sample", None)
+                    observer.writer.emit(force=True, kind="stage",
+                        stage_id=state["identity"] + "/timing-unavailable",
+                        stage=state["name"] + " · simulation", reason=str(exc))
+                logger.warning("OpenFE timing unavailable: %s", exc)
+        observer.safe(observe)
         return result
 
-    ProtocolUnit.execute, MultiStateSampler._update_timing = execute, timing
     try:
+        ProtocolUnit.execute = execute
+        if timing_enabled:
+            MultiStateSampler._update_timing = timing
         yield
     finally:
-        ProtocolUnit.execute, MultiStateSampler._update_timing = (
-            original_execute,
-            original_timing,
-        )
+        ProtocolUnit.execute = original_execute
+        if original_timing is not None:
+            MultiStateSampler._update_timing = original_timing

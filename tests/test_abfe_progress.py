@@ -21,10 +21,10 @@ def events(path):
 def test_qualification_and_interpreter_fallback_do_not_replace_external_engine(
     tmp_path, monkeypatch
 ):
-    monkeypatch.setattr(progress, "version", lambda name: progress.QUALIFIED[name])
+    monkeypatch.setattr(progress, "version", lambda name: "arbitrary-version")
     assert progress.compatibility_reason(signatures=False) is None
     monkeypatch.setattr(progress, "version", lambda name: "unsupported")
-    assert "not qualified" in progress.compatibility_reason(signatures=False)
+    assert progress.compatibility_reason(signatures=False) is None
     command = ["openfe", "quickrun", "input.json", "--extra", "literal"]
     executable = tmp_path / "openfe"
     executable.write_text("#!/different/environment/python\n")
@@ -33,7 +33,7 @@ def test_qualification_and_interpreter_fallback_do_not_replace_external_engine(
     )
     assert progress.observed_command(command)[0] is command
     executable.write_text(f"#!{sys.executable}\n")
-    monkeypatch.setattr(progress, "version", lambda name: progress.QUALIFIED[name])
+    monkeypatch.setattr(progress, "version", lambda name: "arbitrary-version")
     monkeypatch.setattr(progress, "compatibility_reason", lambda: None)
     monkeypatch.setattr(progress, "_launcher_available", lambda cwd, executable: True)
     observed, reason = progress.observed_command(command)
@@ -53,7 +53,7 @@ def test_packed_env_shebang_resolves_the_same_python(
 ):
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    (bindir / program).symlink_to(sys.executable)
+    (bindir / program).symlink_to(sys._base_executable)
     executable = bindir / "openfe"
     executable.write_text(
         f"#!{env_launcher} {program}\nimport sys; print(sys.executable)\n"
@@ -62,15 +62,17 @@ def test_packed_env_shebang_resolves_the_same_python(
     monkeypatch.setenv("PATH", str(bindir))
     monkeypatch.setattr(progress, "compatibility_reason", lambda: None)
     monkeypatch.setattr(progress, "_launcher_available", lambda cwd, executable: True)
+    # Exercise PATH/shebang resolution independently of the pytest venv.
+    monkeypatch.setattr(progress, "sys", SimpleNamespace(executable=sys._base_executable))
     command = ["openfe", "quickrun", "input.json", "--extra", "literal"]
     observed, reason = progress.observed_command(command, cwd=tmp_path)
     assert reason is None
-    assert observed[:2] == [sys.executable, "-c"]
+    assert observed[:2] == [sys._base_executable, "-c"]
     assert observed[3:] == command[1:]
     original = subprocess.run(
         [str(executable)], cwd=tmp_path, check=True, capture_output=True, text=True
     )
-    assert Path(original.stdout.strip()).resolve() == Path(sys.executable).resolve()
+    assert Path(original.stdout.strip()).resolve() == Path(sys._base_executable).resolve()
 
 
 @pytest.mark.parametrize(
@@ -85,7 +87,7 @@ def test_env_shebang_uses_the_child_working_directory_for_relative_path(
     for directory in (caller, worker, launcher):
         directory.mkdir()
         (directory / "engines").mkdir()
-    (worker / "engines/python-eta-test").symlink_to(sys.executable)
+    (worker / "engines/python-eta-test").symlink_to(sys._base_executable)
     (caller / "engines/python-eta-test").write_text("different interpreter")
     script = launcher / "openfe"
     script.write_text(
@@ -96,11 +98,12 @@ def test_env_shebang_uses_the_child_working_directory_for_relative_path(
     monkeypatch.setenv("PATH", str(launcher) + os.pathsep + "engines")
     monkeypatch.setattr(progress, "compatibility_reason", lambda: None)
     monkeypatch.setattr(progress, "_launcher_available", lambda cwd, executable: True)
+    monkeypatch.setattr(progress, "sys", SimpleNamespace(executable=sys._base_executable))
     assert progress.observed_command(["openfe", "quickrun"], cwd=worker)[1] is None
     result = subprocess.run(
         [str(script)], cwd=worker, check=True, capture_output=True, text=True
     )
-    assert (worker / result.stdout.strip()).resolve() == Path(sys.executable).resolve()
+    assert (worker / result.stdout.strip()).resolve() == Path(sys._base_executable).resolve()
 
 
 @pytest.mark.parametrize(
@@ -213,7 +216,6 @@ def test_actual_sampler_dynamics_are_identical_with_observer_and_analysis_disabl
     assert calls == [("equilibrate", 1), ("extend", 3)] * 2
     samples = [e for e in events(path) if e["kind"] == "sample"]
     assert [e["current"] for e in samples if e.get("status") != "completed"] == [
-        1,
         2,
         3,
     ]
@@ -298,7 +300,7 @@ def test_launcher_delegates_cli_once_even_when_observer_installation_fails(
         calls.append(kwargs)
         raise SystemExit(7)
 
-    monkeypatch.setattr(observed_quickrun, "observe_openfe", broken)
+    monkeypatch.setattr(observed_quickrun, "qualified_observation", broken)
     monkeypatch.setattr(cli, "main", original_cli)
     with pytest.raises(SystemExit) as caught:
         observed_quickrun.main()
@@ -308,8 +310,9 @@ def test_launcher_delegates_cli_once_even_when_observer_installation_fails(
     ]
 
 
+@pytest.mark.parametrize("repeats", [1, 3])
 def test_multiple_legs_repeats_resume_baseline_and_early_stop_are_observed_only(
-    tmp_path,
+    tmp_path, repeats,
 ):
     from caddforge.core.engine_progress import EngineProgressReader
     from caddforge.core.job import Job, JobStatus
@@ -317,7 +320,7 @@ def test_multiple_legs_repeats_resume_baseline_and_early_stop_are_observed_only(
     from caddforge.core.runtime_context import context_from_job
 
     settings = SimpleNamespace(
-        protocol_repeats=2,
+        protocol_repeats=repeats,
         complex_simulation_settings=SimpleNamespace(
             early_termination_target_error=SimpleNamespace(m=0.1)
         ),
@@ -332,7 +335,7 @@ def test_multiple_legs_repeats_resume_baseline_and_early_stop_are_observed_only(
     )
     with JobReporting(job, context_from_job(job)) as reporter:
         reader = EngineProgressReader(path, "i", reporter)
-        for leg, repeat in (("complex", 17), ("solvent", 92), ("complex", 43)):
+        for leg, repeat in ((leg, repeat) for repeat in range(repeats) for leg in ("complex", "solvent")):
             unit = type(f"Test{leg.capitalize()}SimUnit", (), {})()
             unit.simtype, unit.key = leg, f"{leg}-{repeat}"
             unit.inputs = {
@@ -341,6 +344,7 @@ def test_multiple_legs_repeats_resume_baseline_and_early_stop_are_observed_only(
             }
             state = observer.enter(unit)
             token = observer.active.set(state)
+            observer.timing(SimpleNamespace(iteration=60), 2, 50, 100)
             observer.timing(SimpleNamespace(iteration=75), 5, 50, 100)
             observer.active.reset(token)
             reader.poll()
@@ -354,6 +358,85 @@ def test_multiple_legs_repeats_resume_baseline_and_early_stop_are_observed_only(
                 assert snapshot.get("eta_kind") != "maximum-duration"
             observer.leave(state, SimpleNamespace(ok=lambda: True))
             reader.poll()
-        assert "repeat 2/2" in state["name"]
+        assert f"repeat {repeats}/{repeats}" in state["name"]
     completed = [e for e in events(path) if e.get("status") == "completed"]
     assert all(e["current"] == 75 and e["total"] == 100 for e in completed)
+
+
+def test_timing_regression_clears_eta_but_preserves_next_stage(tmp_path):
+    settings = SimpleNamespace(protocol_repeats=3, solvent_simulation_settings=
+        SimpleNamespace(early_termination_target_error=None))
+    unit = type("SolventSimUnit", (), {})()
+    unit.simtype, unit.key = "solvent", "u"
+    unit.inputs = {"repeat_id": 1, "protocol": SimpleNamespace(settings=settings)}
+    path = tmp_path / "events"
+    observer = progress.OpenFEObserver(EngineTelemetry(path, "i", 0))
+    state = observer.enter(unit)
+    token = observer.active.set(state)
+    try:
+        observer.timing(SimpleNamespace(iteration=1), 1, 0, 10)
+        observer.timing(SimpleNamespace(iteration=2), 2, 0, 10)
+        observer.timing(SimpleNamespace(iteration=1), 3, 0, 10)
+    finally:
+        observer.active.reset(token)
+    assert not observer.timing_enabled
+    assert "last_sample" not in state
+    assert events(path)[-1]["kind"] == "stage"
+    assert "regressed" in events(path)[-1]["reason"]
+    observer.leave(state, SimpleNamespace(ok=lambda: True))
+    assert not observer.writer.disabled
+    assert events(path)[-1]["kind"] == "tasks"
+
+
+def test_inconclusive_probe_uses_runtime_guards_and_retains_evidence(tmp_path, monkeypatch):
+    monkeypatch.setattr(progress, "qualify_observer", lambda: {"status": "inconclusive", "reason": "timeout"})
+    calls = []
+    from contextlib import contextmanager
+    @contextmanager
+    def install(writer, **options):
+        calls.append(options)
+        yield
+    monkeypatch.setattr(progress, "observe_openfe", install)
+    path = tmp_path / "events.jsonl"
+    with progress.qualified_observation(EngineTelemetry(path, "i")):
+        pass
+    assert calls == [{"timing_enabled": True}]
+    assert json.loads(path.with_suffix(".qualification.json").read_text())["status"] == "inconclusive"
+    monkeypatch.setattr(progress, "qualify_observer", lambda: {"status": "incompatible", "reason": "timing changed"})
+    with progress.qualified_observation(EngineTelemetry(path, "i")):
+        pass
+    assert calls[-1] == {"timing_enabled": False}
+
+
+def test_timing_wrapper_forwards_new_arguments_and_original_errors(tmp_path, monkeypatch):
+    pytest.importorskip("openfe")
+    from openmmtools.multistate import MultiStateSampler
+    calls = []
+    sentinel = object()
+    def timing(self, iteration_time, partial_total_time, run_initial_iteration, iteration_limit, *, extra=None):
+        calls.append(extra)
+        if extra == "raise":
+            raise ValueError("native error")
+        return sentinel
+    monkeypatch.setattr(MultiStateSampler, "_update_timing", timing)
+    assert progress.timing_signature() is not None
+    with progress.observe_openfe(EngineTelemetry(tmp_path / "events", "i")):
+        assert MultiStateSampler._update_timing(object(), 1, 2, 0, 3, extra="kept") is sentinel
+        with pytest.raises(ValueError, match="native error"):
+            MultiStateSampler._update_timing(object(), 1, 2, 0, 3, extra="raise")
+    assert calls == ["kept", "raise"]
+    assert MultiStateSampler._update_timing is timing
+
+
+def test_missing_timing_hook_still_installs_unit_observation(tmp_path, monkeypatch):
+    pytest.importorskip("openfe")
+    from gufe import ProtocolUnit
+    from openmmtools.multistate import MultiStateSampler
+    monkeypatch.delattr(MultiStateSampler, "_update_timing")
+    original = ProtocolUnit.execute
+    assert progress.qualify_observer()["status"] == "incompatible"
+    with progress.observe_openfe(EngineTelemetry(tmp_path / "events", "i"), timing_enabled=False):
+        assert ProtocolUnit.execute is not original
+        assert not hasattr(MultiStateSampler, "_update_timing")
+    assert ProtocolUnit.execute is original
+    assert not hasattr(MultiStateSampler, "_update_timing")

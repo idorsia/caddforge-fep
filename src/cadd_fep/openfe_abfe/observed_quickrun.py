@@ -16,7 +16,7 @@ from .progress import (
     INVOCATION_ENV,
     PATH_ENV,
     compatibility_reason,
-    observe_openfe,
+    qualified_observation,
 )
 
 
@@ -37,7 +37,7 @@ def main() -> None:
     with ExitStack() as stack:
         if reason is None and path:
             try:
-                stack.enter_context(observe_openfe(writer))
+                stack.enter_context(qualified_observation(writer))
             except Exception:
                 logging.getLogger(__name__).exception(
                     "Observer unavailable; running unchanged OpenFE CLI"

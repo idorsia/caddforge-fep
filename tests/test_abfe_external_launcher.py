@@ -29,7 +29,7 @@ def test_real_separate_venv_qualifies_and_preserves_native_cli(tmp_path, monkeyp
         (tmp_path / ".caddforge-observer").glob("*/qualification.json")
     )
     record = json.loads(qualification.read_text())
-    assert record["versions"] == progress.QUALIFIED
+    assert record["policy"] == "capability-probe-v1"
     child_env = {
         **os.environ,
         progress.PATH_ENV: str(tmp_path / "telemetry"),
@@ -56,6 +56,8 @@ def test_real_separate_venv_qualifies_and_preserves_native_cli(tmp_path, monkeyp
     assert native.returncode == wrapped.returncode == 0
     assert native.stdout == wrapped.stdout
     assert "Telemetry unavailable" not in wrapped.stderr
+    evidence = json.loads((tmp_path / "telemetry.qualification.json").read_text())
+    assert evidence["status"] == "passed"
     # Tampering disables optional instrumentation and executes the original CLI once.
     (qualification.parent / "observer.py").write_text(
         'raise AssertionError("must not import altered code")'

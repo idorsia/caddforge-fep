@@ -23,50 +23,12 @@ def external_command(
                 command,
                 "Unrecognized OpenFE console launcher; preserving original execution",
             )
-        probe = (
-            f"import sys;sys.path[0]={str(Path(executable).absolute().parent)!r};"
-            "import importlib.metadata as m,inspect,json;"
-            "from gufe.protocols.protocolunit import ProtocolUnit;"
-            "from openmmtools.multistate import MultiStateSampler;"
-            'print(json.dumps({"versions":{p:m.version(p) for p in ["openfe","gufe","openmmtools"]},'
-            '"unit":list(inspect.signature(ProtocolUnit.execute).parameters),'
-            '"timing":list(inspect.signature(MultiStateSampler._update_timing).parameters)}))'
-        )
-        result = subprocess.run(
-            [str(interpreter), "-c", probe],
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        qualified = (
-            json.loads(result.stdout.strip().splitlines()[-1])
-            if result.returncode == 0
-            else {}
-        )
-        if (
-            qualified.get("versions") != progress.QUALIFIED
-            or qualified.get("unit") != ["self", "context", "raise_error", "inputs"]
-            or qualified.get("timing")
-            != [
-                "self",
-                "iteration_time",
-                "partial_total_time",
-                "run_initial_iteration",
-                "iteration_limit",
-            ]
-        ):
-            return (
-                command,
-                "External OpenFE interpreter is not qualified for telemetry; preserving original execution",
-            )
         observer = (
             Path(progress.__file__)
             .read_text()
             .replace(
-                "from caddforge.core.engine_progress import EngineTelemetry",
-                "from caddforge_observer_runtime import EngineTelemetry",
+                "from caddforge.core",
+                "from caddforge_observer_core",
             )
         )
         writer = Path(engine_progress.__file__)
@@ -77,7 +39,7 @@ def external_command(
         directory.mkdir(parents=True, exist_ok=True)
         destination = directory / "telemetry.py"
         copy_verified(writer, destination)
-        # The only transformation replaces the import of a standalone stdlib writer.
+        # Stage only shared stdlib helpers; no packages are installed in the engine.
         source = directory / "observer.py"
         from uuid import uuid4
 
@@ -87,15 +49,18 @@ def external_command(
             temporary.replace(source)
         finally:
             temporary.unlink(missing_ok=True)
+        for name in ("engine_progress.py", "engine_qualification.py", "filesystem.py", "processes.py"):
+            copy_verified(Path(engine_progress.__file__).with_name(name), directory / name)
+        copy_verified(Path(progress.__file__).with_name("probe.py"), directory / "probe.py")
         hashes = {
             p.name: hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in (source, destination)
+            for p in (source, destination, directory / "probe.py", *(directory / n for n in ("engine_progress.py", "engine_qualification.py", "filesystem.py", "processes.py")))
         }
         atomic_write_json(
             directory / "qualification.json",
             {
                 "interpreter": str(interpreter),
-                "versions": qualified["versions"],
+                "policy": "capability-probe-v1",
                 "sha256": hashes,
             },
         )
@@ -118,12 +83,14 @@ with ExitStack() as stack:
         def load(name,path):
             spec=importlib.util.spec_from_file_location(name,path)
             module=importlib.util.module_from_spec(spec);sys.modules[name]=module;spec.loader.exec_module(module);return module
-        writer=load('caddforge_observer_runtime',{str(destination)!r})
+        import types
+        pkg=types.ModuleType('caddforge_observer_core');pkg.__path__=[{str(directory)!r}];sys.modules[pkg.__name__]=pkg
+        writer=__import__('caddforge_observer_core.engine_progress',fromlist=['EngineTelemetry'])
         observer=load('caddforge_abfe_observer',{str(source)!r})
         reason=observer.compatibility_reason()
         if reason:raise RuntimeError(reason)
         telemetry=writer.EngineTelemetry(__import__('pathlib').Path(os.environ[observer.PATH_ENV]),os.environ[observer.INVOCATION_ENV],float(os.environ[observer.INTERVAL_ENV]))
-        stack.enter_context(observer.observe_openfe(telemetry))
+        stack.enter_context(observer.qualified_observation(telemetry))
     except Exception:
         logging.getLogger('caddforge.observer').exception('Telemetry unavailable; continuing original OpenFE execution')
     main(args=sys.argv[1:],prog_name='openfe')
