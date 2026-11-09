@@ -13,7 +13,13 @@ from cadd_fep.openfe_abfe.defaults import configure_protocol_settings
 from cadd_fep.openfe_abfe.workflow import OpenfeAbfeConfig
 
 
-def test_installed_models_and_defaults_are_authoritative_without_dynamics(monkeypatch):
+@pytest.fixture
+def native_openfe():
+    """Keep native engine checks separate from portable reference-catalogue CI."""
+    return pytest.importorskip("openfe")
+
+
+def test_installed_models_and_defaults_are_authoritative_without_dynamics(monkeypatch, native_openfe):
     from openfe.protocols.openmm_afe import AbsoluteBindingProtocol
     from openff.units import unit
 
@@ -57,13 +63,17 @@ def test_installed_models_and_defaults_are_authoritative_without_dynamics(monkey
         gui.native_settings({"settings_overrides": {field["path"]: field["default"]}})
 
 
-def test_override_precedence_units_null_false_and_noop_roundtrip():
+def test_override_precedence_units_null_false_and_noop_roundtrip(native_openfe):
+    velocity_path = next(
+        field["path"] for field in gui.describe({})["fields"]
+        if field["path"].endswith("integrator_settings.reassign_velocities")
+    )
     overrides = {
         "protocol_repeats": 2,
         "complex_simulation_settings.production_length": "4000 picosecond",
         "thermo_settings.redox_potential": None,
         "complex_simulation_settings.early_termination_target_error": "0 kilocalorie_per_mole",
-        "integrator_settings.reassign_velocities": False,
+        velocity_path: False,
     }
     original = deepcopy(overrides)
     data = {"protocol_repeats": 5, "settings_overrides": overrides}
@@ -77,7 +87,7 @@ def test_override_precedence_units_null_false_and_noop_roundtrip():
         "nanosecond"
     ).m == pytest.approx(4)
     assert values["thermo_settings.redox_potential"] is None
-    assert values["integrator_settings.reassign_velocities"] is False
+    assert values[velocity_path] is False
     assert gui.native_settings({"protocol_repeats": None}).protocol_repeats == 3
 
 
@@ -91,7 +101,7 @@ def test_override_precedence_units_null_false_and_noop_roundtrip():
         {"complex_lambda_settings.lambda_vdw": [2] * 68},
     ],
 )
-def test_invalid_native_settings_and_coupled_schedules_are_rejected(override):
+def test_invalid_native_settings_and_coupled_schedules_are_rejected(override, native_openfe):
     with pytest.raises(ValueError):
         gui.validate_config({"settings_overrides": override})
     catalog = gui.describe({"settings_overrides": override})
@@ -129,7 +139,7 @@ def test_reference_only_when_openfe_absent_and_import_failures_are_explicit(
         gui.describe({})
 
 
-def test_quantity_arrays_and_nullable_box_settings_keep_native_shapes():
+def test_quantity_arrays_and_nullable_box_settings_keep_native_shapes(native_openfe):
     catalog = gui.describe({})
     fields = {f["path"]: f for f in catalog["fields"]}
     assert {"type": "null"} in fields["complex_solvation_settings.solvent_padding"][

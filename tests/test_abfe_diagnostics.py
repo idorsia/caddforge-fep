@@ -6,11 +6,13 @@ import struct
 from pathlib import Path
 
 import numpy as np
+import pytest
 from cadd_fep.openfe_abfe.diagnostics import publish_views
 from caddforge.core import JobStatus, Result
 
 
 def test_native_quantities_units_repeat_ids_matrices_and_structures(tmp_path):
+    pytest.importorskip("openfe")
     from gufe.protocols.protocolunit import ProtocolUnitResult
     from gufe.tokenization import JSON_HANDLER, GufeKey
     from openfe.protocols.openmm_afe.afe_protocol_results import (

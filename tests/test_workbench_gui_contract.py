@@ -31,7 +31,9 @@ def test_abfe_descriptor_and_validation_use_the_shared_settings_flow(tmp_path):
     assert not errors
     summary=review(cfg)
     assert summary['rows']['Independent repeats per leg']==2
-    assert summary['rows']['Complex alchemical production length'].startswith('4.0')
+    magnitude, unit = summary['rows']['Complex alchemical production length'].split()
+    assert float(magnitude) == 4
+    assert unit == 'nanosecond'
     assert cfg.settings_overrides['complex_simulation_settings.production_length']=='4 nanosecond'
 
 

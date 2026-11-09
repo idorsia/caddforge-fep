@@ -7,10 +7,13 @@ import sys
 import venv
 from pathlib import Path
 
+import pytest
+
 from cadd_fep.openfe_abfe import progress
 
 
 def test_real_separate_venv_qualifies_and_preserves_native_cli(tmp_path, monkeypatch):
+    pytest.importorskip("openfe")
     environment = tmp_path / "venv"
     venv.EnvBuilder(with_pip=False, system_site_packages=True).create(environment)
     interpreter = environment / "bin/python"
