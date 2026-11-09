@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 import types
+from importlib import metadata
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -106,6 +107,14 @@ class _DummyAbsoluteBindingProtocol:
 
 
 def _install_openfe_stubs(monkeypatch) -> None:
+    installed_version = metadata.version
+
+    def stubbed_version(distribution_name: str) -> str:
+        if distribution_name == "openfe":
+            return "1.2.3"
+        return installed_version(distribution_name)
+
+    monkeypatch.setattr(metadata, "version", stubbed_version)
     openfe_module = types.ModuleType("openfe")
     openfe_module.SmallMoleculeComponent = _DummySmallMoleculeComponent
     openfe_module.SolventComponent = type("SolventComponent", (), {})
@@ -414,7 +423,7 @@ def test_reviewed_settings_version_is_checked_before_scientific_preparation(tmp_
     monkeypatch.setattr(workflow,'_validate_protein_pdb',forbidden)
     monkeypatch.setattr(workflow,'_load_ligands',forbidden)
     job=workflow.prepare_job();job.metadata['settings_versions']={'settings_overrides':'unsupported-version'}
-    with pytest.raises(ValueError,match='differs from worker'):
+    with pytest.raises(ValueError,match=r'Reviewed OpenFE settings version unsupported-version differs from worker 1\.2\.3;'):
         workflow.run(job)
     assert workflow.config is config
 
