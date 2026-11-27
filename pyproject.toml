@@ -8,7 +8,8 @@ description = "Free energy perturbation workflows for the CADDForge toolbox."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-  "caddforge-core>=0.24.0",
+  "caddforge-core>=0.25.0",
+  "networkx>=3",
   "pdbfixer>=1.9",
   "rdkit>=2024.03.1",
 ]
@@ -20,6 +21,7 @@ authors = [
 license = { text = "MIT" }
 
 [project.entry-points."caddforge.tools"]
+fep-rbfe = "cadd_fep.openfe_rbfe.tool:RbfeTool"
 fep-openfe-abfe = "cadd_fep.tool:OpenfeAbfeTool"
 fep-openfe-rbfe-septop = "cadd_fep.tool:OpenfeRbfeSeptopTool"
 
@@ -28,7 +30,7 @@ fep-gui = "cadd_fep.gui_extension:FepGuiExtension"
 
 [project.optional-dependencies]
 gui = [
-  "caddforge-gui>=0.7.0",
+  "caddforge-gui>=0.8.0",
   "fastapi>=0.110",
   "python-multipart>=0.0.21",
 ]

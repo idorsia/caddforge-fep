@@ -34,8 +34,69 @@ Notes:
 - The `openfe-rbfe-septop` GUI includes an interactive ligand-network canvas with draggable nodes, manual edge creation/removal, edge rescoring, and network save/load support.
 
 ## Implemented Tools
+- [`rbfe`](#tool-rbfe)
 - [`openfe-abfe`](#tool-openfe-abfe)
 - [`openfe-rbfe-septop`](#tool-openfe-rbfe-septop)
+
+## Tool: `rbfe`
+
+OpenFE Hybrid RBFE calculates relative binding free energies for a series of
+ligands in one prepared receptor state. Install CADDForge and OpenFE 1.13.0 in
+the same Python 3.12 scientific environment on the planning host and workers.
+Activate it so charge-assignment executables such as AmberTools are on PATH.
+Supply one prepared PDB and explicitly protonated, stereochemically defined
+ligand SDF records in the receptor coordinate frame.
+
+In the workbench, select **OpenFE Hybrid RBFE**, add structures, then build or
+open a network. Select two ligands to inspect proposed atom mappings or find
+intermediates. Save the reviewed network before configuring simulation and
+compute settings. Use **Extend network** on a committed campaign to start a
+new draft using its network and eligible results.
+
+The command-line flow uses `operation_mode: plan` with `protein_pdb` and
+`ligand_sdfs`. Add `input_networks` to extend or merge existing bundles, or
+set `planning_mode: manual` and supply `manual_pairs`. Each pair accepts
+display names or stable ligand IDs, with an optional zero-based directed
+`atom_map`. For a disconnected graph, `selected_ligands` selects the
+components containing those ligands. Use the resulting `network_bundle` as input to `operation_mode: run`.
+
+```yaml
+operation_mode: run
+network_bundle: reviewed-rbfe.zip
+backend: slurm
+settings_overrides:
+  protocol_repeats: 3
+  simulation_settings.production_length: 5 ns
+```
+
+```bash
+caddforge show-config fep rbfe
+caddforge run fep rbfe --config rbfe.yaml
+caddforge logs <job-id> --follow
+```
+
+The Python API uses the same registered workflow and job graph.
+
+```python
+from cadd_fep.openfe_rbfe import RbfeConfig, RbfeWorkflow
+from caddforge.core.execution import load_result_for_job, submit_workflow
+
+config = RbfeConfig(network_bundle="reviewed-rbfe.zip", backend="slurm")
+job = submit_workflow(RbfeWorkflow(config), config, backend_name=config.backend)
+result = load_result_for_job(job)
+```
+
+Enable corrected ±1 charge changes when planning, as supported by OpenFE.
+The charge-changing defaults use at least 22 windows and 20 ns of production.
+Native settings accept unit-bearing values. The workbench distinguishes
+independent repeats from lambda windows and shows the effective workload.
+
+Campaign outputs include the reviewed bundle, transformation manifest, and
+edge, repeat, cycle, and relative ligand ranking tables. Use the indexed
+diagnostics to inspect recorded convergence, overlap, replica exchange,
+structure, and repeat variability. Treat review flags as evidence to inspect.
+Each connected ranking uses its own relative zero. Campaign recovery preserves
+committed tasks and starts fresh attempts for stopped incomplete tasks.
 
 ## Tool: `openfe-abfe`
 

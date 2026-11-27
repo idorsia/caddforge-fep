@@ -9,6 +9,8 @@ import {
   sectionNote,
   textarea,
 } from "../../assets/plugin_uikit.js";
+import { arrangeCards, cardLink, cardSize, cardsOverlap, moveCard } from "./rbfe-canvas-layout.js";
+import { connectFullscreen } from "./rbfe-canvas-fullscreen.js";
 
 const apiBase = () => `${window.__BASE_PATH__ || ""}/api/v1/ext/fep`;
 
@@ -37,8 +39,9 @@ const makeButton = (label, tone = "default") => {
 
 const setStatus = (el, message, tone = "info") => {
   el.textContent = message || "";
+  el.hidden = !message;
   if (tone === "error") {
-    el.style.color = "var(--danger-dark, #b91c1c)";
+    el.style.color = "var(--danger-dark, var(--danger, #b91c1c))";
   } else if (tone === "success") {
     el.style.color = "var(--brand-dark, #0f766e)";
   } else {
@@ -446,7 +449,9 @@ const enforceMinimumNodeSpacing = (network, minSpacing = 250) => {
 const buildCanvasEditor = (options = {}) => {
   const controller = new AbortController();
   const request = options.request || fetchJson;
-  let signature = "", history = [], future = [], recordHistory = true, dragRecorded = false;
+  const workbench = options.hostManaged;
+  let stopFullscreen, resizeObserver;
+  let signature = "", history = [], future = [], recordHistory = true;
   const root = document.createElement("div");
   root.style.display = "grid";
   root.style.gap = "0.9rem";
@@ -460,6 +465,10 @@ const buildCanvasEditor = (options = {}) => {
   const zoomOutButton = makeButton("−");
   const zoomInButton = makeButton("+");
   const fitButton = makeButton("Fit");
+  const arrangeButton = makeButton("Arrange");
+  const fullscreenButton = makeButton("Full screen");
+  zoomOutButton.setAttribute("aria-label", "Zoom out");
+  zoomInButton.setAttribute("aria-label", "Zoom in");
   const createEdgeButton = makeButton("Create Edge");
   const deleteEdgeButton = makeButton("Delete Edge");
   const undoButton = makeButton("Undo");
@@ -478,7 +487,8 @@ const buildCanvasEditor = (options = {}) => {
   toolbar.appendChild(savePathInput);
   toolbar.appendChild(saveButton);
 
-  const actionStatus = textNode("div", "Load or generate a network to start editing.");
+  const actionStatus = textNode("div", workbench ? "" : "Load or generate a network to start editing.");
+  actionStatus.hidden = workbench;
   actionStatus.style.fontSize = "0.9rem";
 
   const viewport = document.createElement("div");
@@ -578,6 +588,7 @@ const buildCanvasEditor = (options = {}) => {
     panX: 120,
     panY: 80,
     zoom: 1,
+    fitted: true,
   };
 
   let interaction = null;
@@ -601,7 +612,12 @@ const buildCanvasEditor = (options = {}) => {
   const setNetwork = (payload) => {
     history = []; future = []; signature = "";
     state.network = payload?.network || null;
-    enforceMinimumNodeSpacing(state.network);
+    if (workbench) {
+      arrangeCards(state.network);
+      setStatus(actionStatus, "");
+    } else {
+      enforceMinimumNodeSpacing(state.network);
+    }
     state.savedPath = payload?.saved_path || null;
     state.manifestPath = payload?.transformations_manifest_path || null;
     state.summaryPath = payload?.summary_path || null;
@@ -946,13 +962,12 @@ const buildCanvasEditor = (options = {}) => {
     render();
   };
 
-  const render = () => {
-    if (state.network) {
+  const render = (saveChange = true) => {
+    if (saveChange && state.network) {
       const next = JSON.stringify(state.network);
       if (signature !== next) {
-        if (recordHistory && signature && (interaction?.type !== "drag-node" || !dragRecorded)) {
+        if (recordHistory && signature) {
           history.push(JSON.parse(signature)); history = history.slice(-50); future = [];
-          if (interaction?.type === "drag-node") dragRecorded = true;
         }
         signature = next; options.onChange?.(state.network);
       }
@@ -966,6 +981,7 @@ const buildCanvasEditor = (options = {}) => {
       deleteEdgeButton.disabled = true;
       createEdgeButton.disabled = true;
       saveButton.disabled = true;
+      arrangeButton.disabled = true;
       updateSelectionPanel();
       renderExtensionReport();
       return;
@@ -973,21 +989,26 @@ const buildCanvasEditor = (options = {}) => {
 
     emptyState.style.display = "none";
     saveButton.disabled = false;
+    arrangeButton.disabled = !state.network.nodes.length;
     createEdgeButton.disabled = state.selectedNodeIds.length !== 2;
     deleteEdgeButton.disabled = !state.selectedEdgeId;
 
     const nodesById = new Map(state.network.nodes.map((node) => [node.ligand_id, node]));
+    const visibleNodes = state.network.nodes.filter(node => !options.filter || options.filter(node));
+    const visibleIds = new Set(visibleNodes.map(node => node.ligand_id));
 
-    state.network.edges.forEach((edge) => {
+    state.network.edges.filter(edge => visibleIds.has(edge.source_id) && visibleIds.has(edge.target_id)).forEach((edge) => {
       const center = edgeCenter(edge, nodesById);
       if (!center) return;
+      const points = workbench ? cardLink(center.source, center.target) : {
+        x1: center.source.layout_x, y1: center.source.layout_y,
+        x2: center.target.layout_x, y2: center.target.layout_y,
+      };
+      if (!points) return;
 
       const group = document.createElementNS("http://www.w3.org/2000/svg", "g");
       const hitLine = document.createElementNS("http://www.w3.org/2000/svg", "line");
-      hitLine.setAttribute("x1", String(center.source.layout_x));
-      hitLine.setAttribute("y1", String(center.source.layout_y));
-      hitLine.setAttribute("x2", String(center.target.layout_x));
-      hitLine.setAttribute("y2", String(center.target.layout_y));
+      for (const [name, value] of Object.entries(points)) hitLine.setAttribute(name, value);
       hitLine.setAttribute("stroke", "transparent");
       hitLine.setAttribute("stroke-width", "18");
       hitLine.setAttribute("stroke-linecap", "round");
@@ -995,16 +1016,20 @@ const buildCanvasEditor = (options = {}) => {
       group.appendChild(hitLine);
 
       const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
-      line.setAttribute("x1", String(center.source.layout_x));
-      line.setAttribute("y1", String(center.source.layout_y));
-      line.setAttribute("x2", String(center.target.layout_x));
-      line.setAttribute("y2", String(center.target.layout_y));
+      for (const [name, value] of Object.entries(points)) line.setAttribute(name, value);
       const selectedEdge = edge.edge_id === state.selectedEdgeId;
       const newExtensionEdge = isNewExtensionEdge(edge.edge_id);
       line.setAttribute("stroke", selectedEdge ? "#0f766e" : (newExtensionEdge ? "#2563eb" : "#94a3b8"));
       line.setAttribute("stroke-width", edge.edge_id === state.selectedEdgeId ? "5" : "3");
       line.setAttribute("stroke-linecap", "round");
       line.style.cursor = "pointer";
+      if (workbench) {
+        group.classList.add("rbfe-link");
+        group.classList.toggle("selected", selectedEdge);
+        group.classList.toggle("proposed", !!newExtensionEdge);
+        hitLine.classList.add("rbfe-link-hit");
+        line.classList.add("rbfe-link-line");
+      }
       group.appendChild(line);
 
       const label = edge.label || `${edge.edge_kind} · sim=${edge.scores?.similarity ?? "n/a"}`;
@@ -1016,8 +1041,9 @@ const buildCanvasEditor = (options = {}) => {
       text.setAttribute("font-weight", "600");
       text.setAttribute("fill", selectedEdge ? "#0f766e" : (newExtensionEdge ? "#1d4ed8" : "#334155"));
       text.style.cursor = "pointer";
-      text.textContent = label;
-      group.appendChild(text);
+      const score = edge.score ?? edge.scores?.similarity;
+      text.textContent = workbench && Number.isFinite(score) ? score.toFixed(2) : label;
+      if (!workbench || selectedEdge) group.appendChild(text);
 
       const onSelect = (event) => {
         event.stopPropagation();
@@ -1026,85 +1052,146 @@ const buildCanvasEditor = (options = {}) => {
       hitLine.addEventListener("click", onSelect);
       line.addEventListener("click", onSelect);
       text.addEventListener("click", onSelect);
+      if (workbench) {
+        group.setAttribute("tabindex", "0");
+        group.setAttribute("role", "button");
+        const description = "Inspect " + center.source.display_name + " to " + center.target.display_name;
+        group.setAttribute("aria-label", description);
+        const tooltip = document.createElementNS(group.namespaceURI, "title");
+        tooltip.textContent = description;
+        group.appendChild(tooltip);
+        group.dataset.edgeId = edge.edge_id;
+        group.addEventListener("keydown", event => {
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          setSelection({edgeId: edge.edge_id});
+          [...edgeLayer.children].find(element => element.dataset.edgeId === edge.edge_id)?.focus();
+        });
+      }
       edgeLayer.appendChild(group);
     });
 
-    state.network.nodes.forEach((node) => {
+    visibleNodes.forEach((node) => {
       const card = document.createElement("div");
-      card.tabIndex = 0; card.setAttribute("role", "button"); card.setAttribute("aria-label", `Select ligand ${node.ligand_id}`);
-      card.addEventListener("keydown", event => { if(event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelection({nodeId:node.ligand_id, additive:event.ctrlKey || event.metaKey || state.selectedNodeIds.length === 1}); } });
+      card.tabIndex = 0;
+      card.setAttribute("role", "button");
+      card.setAttribute("aria-label", options.inspect ? node.display_name : "Select ligand " + node.ligand_id);
+      card.dataset.ligandId = node.ligand_id;
+      card.addEventListener("keydown", event => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        setSelection({
+          nodeId: node.ligand_id,
+          additive: event.shiftKey || event.ctrlKey || event.metaKey || state.selectedNodeIds.length === 1,
+        });
+        [...nodeLayer.children].find(element => element.dataset.ligandId === node.ligand_id)?.focus();
+      });
       card.style.position = "absolute";
       card.style.left = `${Number(node.layout_x)}px`;
       card.style.top = `${Number(node.layout_y)}px`;
       card.style.transform = "translate(-50%, -50%)";
-      card.style.display = "inline-grid";
-      card.style.width = "max-content";
-      card.style.minWidth = "184px";
-      card.style.maxWidth = "320px";
       const extensionItem = extensionItemForNode(node.ligand_id);
-      card.style.background = extensionItem?.status === "unconnected" ? "#fff7ed" : "rgba(255,255,255,0.96)";
-      let nodeBorder = "1px solid #cbd5e1";
-      if (extensionItem?.status === "unconnected") {
-        nodeBorder = "2px solid #b91c1c";
-      } else if (extensionItem) {
-        nodeBorder = "2px solid #2563eb";
-      }
-      if (state.selectedNodeIds.includes(node.ligand_id)) {
-        nodeBorder = "2px solid #0f766e";
-      }
-      card.style.border = nodeBorder;
-      card.style.borderRadius = "0.8rem";
-      card.style.padding = "0.55rem";
-      card.style.boxShadow = "0 10px 25px rgba(15, 23, 42, 0.08)";
-      card.style.cursor = "move";
-      card.style.userSelect = "none";
-      card.style.pointerEvents = "auto";
+      const selected = state.selectedNodeIds.includes(node.ligand_id);
+      if (workbench) {
+        card.className = "rbfe-ligand-card";
+        card.style.width = cardSize.width + "px";
+        card.style.height = cardSize.height + "px";
+        card.classList.toggle("selected", selected);
+        card.classList.toggle("unconnected", extensionItem?.status === "unconnected");
+        card.classList.toggle("proposed", !!extensionItem && extensionItem.status !== "unconnected");
+        card.setAttribute("aria-pressed", selected);
+        const heading = document.createElement("div");
+        heading.className = "rbfe-ligand-heading";
+        const title = textNode("strong", node.display_name || node.ligand_id);
+        title.title = title.textContent;
+        heading.append(title);
+        if (Number.isFinite(node.formal_charge)) {
+          const charge = textNode("span", node.formal_charge > 0 ? "+" + node.formal_charge : String(node.formal_charge));
+          charge.title = "Formal charge " + charge.textContent;
+          heading.append(charge);
+        }
+        const depiction = document.createElement("div");
+        depiction.className = "rbfe-molecule-preview";
+        if (node.svg) {
+          const image = document.createElement("img");
+          image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(node.svg);
+          image.alt = "";
+          image.draggable = false;
+          depiction.append(image);
+        } else {
+          depiction.textContent = "No depiction";
+        }
+        card.append(heading, depiction);
+      } else {
+        card.style.display = "inline-grid";
+        card.style.width = "max-content";
+        card.style.minWidth = "184px";
+        card.style.maxWidth = "320px";
+        card.style.background = extensionItem?.status === "unconnected" ? "#fff7ed" : "rgba(255,255,255,0.96)";
+        let nodeBorder = "1px solid #cbd5e1";
+        if (extensionItem?.status === "unconnected") {
+          nodeBorder = "2px solid #b91c1c";
+        } else if (extensionItem) {
+          nodeBorder = "2px solid #2563eb";
+        }
+        if (state.selectedNodeIds.includes(node.ligand_id)) {
+          nodeBorder = "2px solid #0f766e";
+        }
+        card.style.border = nodeBorder;
+        card.style.borderRadius = "0.8rem";
+        card.style.padding = "0.55rem";
+        card.style.boxShadow = "0 10px 25px rgba(15, 23, 42, 0.08)";
+        card.style.cursor = "move";
+        card.style.userSelect = "none";
+        card.style.pointerEvents = "auto";
 
-      const title = textNode("div", node.display_name || node.ligand_id);
-      title.style.fontWeight = "700";
-      title.style.marginBottom = "0.35rem";
-      const depiction = document.createElement("div");
-      depiction.style.minHeight = "0";
-      depiction.style.display = "grid";
-      depiction.style.placeItems = "center";
-      depiction.style.borderRadius = "0.55rem";
-      depiction.style.background = "var(--panel-soft, #f8fafc)";
-      depiction.style.padding = "0.3rem";
-      depiction.style.width = "max-content";
-      depiction.style.maxWidth = "100%";
-      depiction.innerHTML = node.svg || "<div style='color:#64748b'>No depiction</div>";
-      const depictionSvg = depiction.querySelector("svg");
-      if (depictionSvg) {
-        depictionSvg.style.display = "block";
-        depictionSvg.style.overflow = "visible";
-        depictionSvg.style.maxWidth = "100%";
-        depictionSvg.style.height = "auto";
-      }
+        const title = textNode("div", node.display_name || node.ligand_id);
+        title.style.fontWeight = "700";
+        title.style.marginBottom = "0.35rem";
+        const depiction = document.createElement("div");
+        depiction.style.minHeight = "0";
+        depiction.style.display = "grid";
+        depiction.style.placeItems = "center";
+        depiction.style.borderRadius = "0.55rem";
+        depiction.style.background = "var(--panel-soft, #f8fafc)";
+        depiction.style.padding = "0.3rem";
+        depiction.style.width = "max-content";
+        depiction.style.maxWidth = "100%";
+        depiction.innerHTML = node.svg || "<div style='color:#64748b'>No depiction</div>";
+        const depictionSvg = depiction.querySelector("svg");
+        if (depictionSvg) {
+          depictionSvg.style.display = "block";
+          depictionSvg.style.overflow = "visible";
+          depictionSvg.style.maxWidth = "100%";
+          depictionSvg.style.height = "auto";
+        }
 
-      const meta = document.createElement("div");
-      meta.style.display = "grid";
-      meta.style.gap = "0.16rem";
-      meta.style.fontSize = "0.8rem";
-      meta.style.marginTop = "0.35rem";
-      meta.appendChild(textNode("div", `ID: ${node.ligand_id}`));
-      meta.appendChild(textNode("div", `Charge: ${node.formal_charge}`));
-      meta.appendChild(textNode("div", `${node.is_project_compound ? "Project compound" : "Regular ligand"}`));
-      if (extensionItem) {
-        const badge = textNode(
-          "div",
-          extensionItem.status === "unconnected" ? "New: not connected" : "New: connected"
-        );
-        badge.style.marginTop = "0.2rem";
-        badge.style.fontWeight = "700";
-        badge.style.color = extensionItem.status === "unconnected" ? "#b91c1c" : "#0f766e";
-        meta.appendChild(badge);
-      }
+        const meta = document.createElement("div");
+        meta.style.display = "grid";
+        meta.style.gap = "0.16rem";
+        meta.style.fontSize = "0.8rem";
+        meta.style.marginTop = "0.35rem";
+        meta.appendChild(textNode("div", `ID: ${node.ligand_id}`));
+        meta.appendChild(textNode("div", `Charge: ${node.formal_charge}`));
+        meta.appendChild(textNode("div", `${node.is_project_compound ? "Project compound" : "Regular ligand"}`));
+        if (extensionItem) {
+          const badge = textNode(
+            "div",
+            extensionItem.status === "unconnected" ? "New: not connected" : "New: connected"
+          );
+          badge.style.marginTop = "0.2rem";
+          badge.style.fontWeight = "700";
+          badge.style.color = extensionItem.status === "unconnected" ? "#b91c1c" : "#0f766e";
+          meta.appendChild(badge);
+        }
 
-      card.appendChild(title);
-      card.appendChild(depiction);
-      card.appendChild(meta);
+        card.appendChild(title);
+        card.appendChild(depiction);
+        card.appendChild(meta);
+      }
 
       card.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0) return;
         event.stopPropagation();
         interaction = {
           type: "drag-node",
@@ -1127,9 +1214,12 @@ const buildCanvasEditor = (options = {}) => {
       nodeLayer.appendChild(card);
     });
 
-    updateSelectionPanel();
-    renderExtensionReport();
-    summaryBody.textContent = buildSummaryText(state.network);
+    if (saveChange) {
+      updateSelectionPanel();
+      options.onSelect?.(state.selectedNodeIds, state.selectedEdgeId);
+      renderExtensionReport();
+      summaryBody.textContent = buildSummaryText(state.network);
+    }
   };
 
   viewport.addEventListener("pointerdown", (event) => {
@@ -1141,6 +1231,7 @@ const buildCanvasEditor = (options = {}) => {
     ) {
       return;
     }
+    if (event.button !== 0) return;
     interaction = {
       type: "pan",
       startX: event.clientX,
@@ -1154,55 +1245,70 @@ const buildCanvasEditor = (options = {}) => {
 
   viewport.addEventListener("wheel", (event) => {
     event.preventDefault();
-    const delta = event.deltaY < 0 ? 1.1 : 0.9;
-    state.zoom = Math.max(0.1, Math.min(2.5, state.zoom * delta));
-    applyTransform();
+    const bounds = viewport.getBoundingClientRect();
+    zoomAt(event.deltaY < 0 ? 1.1 : 0.9, event.clientX - bounds.left, event.clientY - bounds.top);
   });
 
   document.addEventListener("pointermove", (event) => {
-    if (!interaction || !state.network) {
-      return;
-    }
+    if (!interaction || !state.network) return;
+    const dx = event.clientX - interaction.startX, dy = event.clientY - interaction.startY;
     if (interaction.type === "pan") {
-      state.panX = interaction.originX + (event.clientX - interaction.startX);
-      state.panY = interaction.originY + (event.clientY - interaction.startY);
+      state.fitted = false;
+      state.panX = interaction.originX + dx;
+      state.panY = interaction.originY + dy;
       applyTransform();
       return;
     }
-    if (interaction.type === "drag-node") {
-      const node = state.network.nodes.find((item) => item.ligand_id === interaction.nodeId);
-      if (!node) return;
-      const dx = (event.clientX - interaction.startX) / state.zoom;
-      const dy = (event.clientY - interaction.startY) / state.zoom;
-      node.layout_x = interaction.originX + dx;
-      node.layout_y = interaction.originY + dy;
-      node.properties = { ...(node.properties || {}), layout_x: node.layout_x, layout_y: node.layout_y };
-      render();
-    }
+    const node = state.network.nodes.find(item => item.ligand_id === interaction.nodeId);
+    if (!node) return;
+    const position = {layout_x: interaction.originX + dx / state.zoom, layout_y: interaction.originY + dy / state.zoom};
+    if (workbench && state.network.nodes.some(other => other !== node && cardsOverlap(position, other))) return;
+    if (node.layout_x === position.layout_x && node.layout_y === position.layout_y) return;
+    moveCard(node, position.layout_x, position.layout_y);
+    interaction.moved = true;
+    render(false);
   }, { signal: controller.signal });
 
-  document.addEventListener("pointerup", () => {
-    interaction = null; dragRecorded = false;
+  const endInteraction = () => {
+    const didMove = interaction?.type === "drag-node" && interaction.moved;
+    interaction = null;
     viewport.style.cursor = "grab";
-  }, { signal: controller.signal });
+    if (didMove) render();
+  };
+  document.addEventListener("pointerup", endInteraction, { signal: controller.signal });
+  document.addEventListener("pointercancel", endInteraction, { signal: controller.signal });
 
-  zoomInButton.onclick = () => {
-    state.zoom = Math.min(2.5, state.zoom * 1.1);
+  function zoomAt(factor, x = viewport.clientWidth / 2, y = viewport.clientHeight / 2) {
+    const nextZoom = Math.max(0.02, Math.min(2.5, state.zoom * factor));
+    const ratio = nextZoom / state.zoom;
+    state.panX = x - (x - state.panX) * ratio;
+    state.panY = y - (y - state.panY) * ratio;
+    state.zoom = nextZoom;
+    state.fitted = false;
     applyTransform();
-  };
-  zoomOutButton.onclick = () => {
-    state.zoom = Math.max(0.1, state.zoom * 0.9);
+  }
+  zoomInButton.onclick = () => zoomAt(1.1);
+  zoomOutButton.onclick = () => zoomAt(0.9);
+
+  function fitNetwork() {
+    const visible = state.network?.nodes.filter(node => !options.filter || options.filter(node));
+    if (!visible?.length || !viewport.clientWidth || !viewport.clientHeight) return;
+    const xs = visible.map(n => Number(n.layout_x)), ys = visible.map(n => Number(n.layout_y));
+    const padX = workbench ? cardSize.width / 2 + 36 : 170;
+    const padY = workbench ? cardSize.height / 2 + 36 : 120;
+    const minX = Math.min(...xs) - padX, maxX = Math.max(...xs) + padX;
+    const minY = Math.min(...ys) - padY, maxY = Math.max(...ys) + padY;
+    state.zoom = Math.min(1.5, viewport.clientWidth / (maxX - minX), viewport.clientHeight / (maxY - minY));
+    state.panX = (viewport.clientWidth - (maxX - minX) * state.zoom) / 2 - minX * state.zoom;
+    state.panY = (viewport.clientHeight - (maxY - minY) * state.zoom) / 2 - minY * state.zoom;
+    state.fitted = true;
     applyTransform();
-  };
-  fitButton.onclick = () => {
-    if (!state.network?.nodes.length) return;
-    const xs = state.network.nodes.map(n => Number(n.layout_x)), ys = state.network.nodes.map(n => Number(n.layout_y));
-    const minX = Math.min(...xs) - 170, maxX = Math.max(...xs) + 170;
-    const minY = Math.min(...ys) - 120, maxY = Math.max(...ys) + 120;
-    state.zoom = Math.max(0.1, Math.min(1.5, viewport.clientWidth / (maxX-minX), viewport.clientHeight / (maxY-minY)) * 0.9);
-    state.panX = (viewport.clientWidth - (maxX-minX)*state.zoom)/2 - minX*state.zoom;
-    state.panY = (viewport.clientHeight - (maxY-minY)*state.zoom)/2 - minY*state.zoom;
-    applyTransform();
+  }
+  fitButton.onclick = fitNetwork;
+  arrangeButton.onclick = () => {
+    arrangeCards(state.network, {reset: true});
+    render();
+    fitNetwork();
   };
   undoButton.onclick = () => { if(!history.length) return; future.push(JSON.parse(signature)); state.network=history.pop(); recordHistory=false; render(); recordHistory=true; };
   redoButton.onclick = () => { if(!future.length) return; history.push(JSON.parse(signature)); state.network=future.pop(); recordHistory=false; render(); recordHistory=true; };
@@ -1222,6 +1328,10 @@ const buildCanvasEditor = (options = {}) => {
           target_id: state.selectedNodeIds[1],
         }),
       });
+      if (options.chooseMapping) {
+        options.chooseMapping(payload);
+        return;
+      }
       state.network.edges.push(payload.edge);
       state.selectedEdgeId = payload.edge.edge_id;
       state.selectedNodeIds = [];
@@ -1265,22 +1375,62 @@ const buildCanvasEditor = (options = {}) => {
     }
   };
 
-  if (options.hostManaged) {
+  if (workbench) {
     saveButton.remove(); savePathInput.remove();
-    root.className = "rbfe-canvas-editor"; toolbar.className = "rbfe-canvas-toolbar";
-    viewport.className = "rbfe-network-canvas"; viewport.style.height = "520px"; viewport.style.touchAction = "none";
+    if (options.chooseMapping) createEdgeButton.remove();
+    root.className = "rbfe-canvas-editor";
+    root.style.removeProperty("display");
+    root.style.removeProperty("gap");
+    toolbar.className = "rbfe-canvas-toolbar";
+    toolbar.insertBefore(arrangeButton, deleteEdgeButton);
+    fullscreenButton.className = "rbfe-fullscreen-toggle";
+    toolbar.append(fullscreenButton);
+    viewport.className = "rbfe-network-canvas";
+    viewport.style.removeProperty("height");
+    viewport.style.touchAction = "none";
     detailsGrid.className = "rbfe-network-details"; detailsGrid.style.display = "block";
     const layout = document.createElement("div"); layout.className = "rbfe-network-layout";
+    if (options.inspect) detailsGrid.replaceChildren(options.inspect);
     layout.append(viewport, detailsGrid); root.replaceChildren(toolbar, actionStatus, layout);
     emptyState.textContent = "Build from selected inputs or load a network to begin.";
+    const workspace = options.fullscreenTarget || root;
+    workspace.classList.add("rbfe-workspace");
+    stopFullscreen = connectFullscreen(workspace, fullscreenButton, controller.signal);
+    let width, height;
+    resizeObserver = new ResizeObserver(() => {
+      const nextWidth = viewport.clientWidth, nextHeight = viewport.clientHeight;
+      if (!nextWidth || !nextHeight) return;
+      if (state.fitted) fitNetwork();
+      else if (width && height) {
+        state.panX += (nextWidth - width) / 2;
+        state.panY += (nextHeight - height) / 2;
+        applyTransform();
+      }
+      width = nextWidth;
+      height = nextHeight;
+    });
+    resizeObserver.observe(viewport);
   }
   render();
 
   return {
-    dispose() { controller.abort(); root.replaceChildren(); },
+    dispose() {
+      controller.abort();
+      stopFullscreen?.();
+      resizeObserver?.disconnect();
+      root.replaceChildren();
+    },
     root,
     setNetwork,
     getNetwork,
+    refresh() { render(); if (state.fitted) fitNetwork(); },
+    updateNetwork(next) {
+      state.network = next;
+      if (workbench) arrangeCards(next);
+      else enforceMinimumNodeSpacing(next);
+      render();
+      if (state.fitted) fitNetwork();
+    },
     getSavedPath,
     getManifestPath,
     getEdgeRecordsPath,

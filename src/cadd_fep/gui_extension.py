@@ -41,6 +41,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 
+from .openfe_rbfe.gui import router as hybrid_router, tool_spec as hybrid_tool_spec
 from .openfe_abfe.defaults import DEFAULT_PROTOCOL_REPEATS, configure_protocol_settings
 from .openfe_abfe.gui import tool_spec as abfe_tool_spec
 from .openfe_abfe.workflow import OpenfeAbfeConfig, OpenfeAbfeWorkflow
@@ -63,6 +64,7 @@ _EXECUTOR = ThreadPoolExecutor(max_workers=2)
 
 
 router = APIRouter()
+router.include_router(hybrid_router)
 
 
 def _runtime_input_ports(workflow) -> tuple:
@@ -1844,7 +1846,8 @@ class FepGuiExtension:
 
     tools = (
         abfe_tool_spec(),
-        GuiToolSpec("fep/openfe-rbfe-septop", "OpenFE RBFE", "Plan ligand transformations and run relative binding free-energy calculations.",
+        hybrid_tool_spec(),
+        GuiToolSpec("fep/openfe-rbfe-septop", "OpenFE SepTop RBFE", "Plan ligand transformations and run relative binding free-energy calculations.",
                     "Free energy", "network",
                     groups=(GuiFieldGroup("Protocol", ("operation_mode", "protocol_repeats", "run_quickrun", "partial_charge_method", "settings_overrides")),),
                     editors=(GuiEditorSpec("network", "Network", "workbench_network.js", config_fields=("existing_network_path",)),),
