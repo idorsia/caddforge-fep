@@ -1,5 +1,6 @@
 /** Interactive hybrid RBFE editor using the shared FEP network canvas. */
 import { buildCanvasEditor } from './rbfe-network.js';
+import { createMappingViewer } from './rbfe-mapping-view.js';
 
 const endpoint = '/api/v1/ext/fep/rbfe/network';
 
@@ -159,15 +160,19 @@ export function mount(host, initial) {
       const entry = document.createElement('details');
       entry.open = index === 0;
       text(entry, `Mapping ${index + 1} · ${item.edge.score.toFixed(2)}`, 'summary');
-      image(entry, item.first, 'Mapped atoms on source ligand');
-      image(entry, item.second, 'Mapped atoms on target ligand');
-      button(item.edge.score < network.minimum_score ? 'Accept weak mapping' : 'Use mapping', () => {
+      const acceptLabel = item.edge.score < network.minimum_score ? 'Accept weak mapping' : 'Use mapping';
+      const accept = () => {
         const edge = {...item.edge, weak_accepted: item.edge.score < network.minimum_score};
         const edges = network.edges.filter(old =>
           !([edge.source_id, edge.target_id].includes(old.source_id) && [edge.source_id, edge.target_id].includes(old.target_id)));
         choices = [];
         editor.updateNetwork({...network, edges: [...edges, edge]});
-      }, entry);
+      };
+      button('View atom mapping', () => mappingViewer.open(
+        item.edge, item.first, item.second, names.get(item.edge.source_id), names.get(item.edge.target_id),
+        acceptLabel, accept,
+      ), entry);
+      button(acceptLabel, accept, entry);
       inspector.append(entry);
     });
     for (const route of routes) {
@@ -175,16 +180,20 @@ export function mount(host, initial) {
       text(entry, route.nodes.map(node => node.display_name).join(' → '), 'summary');
       text(entry, `Weakest mapping ${route.weakest_score.toFixed(2)} · ${route.new_transformations} new transformations`);
       route.nodes.forEach(node => image(entry, node.svg, node.display_name));
+      const routeNames = new Map(route.nodes.map(node => [node.ligand_id, node.display_name]));
       route.edges.forEach(edge => {
-        text(entry, `Mapping score ${edge.score.toFixed(2)}`);
-        image(entry, edge.first, 'Mapped atoms on source intermediate');
-        image(entry, edge.second, 'Mapped atoms on target intermediate');
+        const source = routeNames.get(edge.source_id);
+        const target = routeNames.get(edge.target_id);
+        text(entry, `${source} → ${target} · ${edge.score.toFixed(2)}`);
+        button('View atom mapping', () => mappingViewer.open(edge, edge.first, edge.second, source, target), entry);
       });
       button('Accept poses and mappings', () => {
         const nodes = new Map(network.nodes.map(node => [node.ligand_id, node]));
         const edges = new Map(network.edges.map(edge => [edge.edge_id, edge]));
         route.nodes.forEach(node => { if (!nodes.has(node.ligand_id)) nodes.set(node.ligand_id, node); });
-        route.edges.forEach(edge => { if (!edges.has(edge.edge_id)) edges.set(edge.edge_id, edge); });
+        route.edges.forEach(({first, second, ...edge}) => {
+          if (!edges.has(edge.edge_id)) edges.set(edge.edge_id, edge);
+        });
         routes = [];
         const updated = {...network, nodes:[...nodes.values()], edges:[...edges.values()]};
         editor.updateNetwork(updated);
@@ -322,6 +331,7 @@ export function mount(host, initial) {
   });
   graphHost.append(editor.root);
   root.append(toolbar, fields, status, graphHost);
+  const mappingViewer = createMappingViewer(root);
   host.replaceChildren(root);
   try {
     const previous = JSON.parse(localStorage.getItem(storageKey) || 'null');
@@ -335,6 +345,11 @@ export function mount(host, initial) {
   } catch { /* A corrupt browser draft has no scientific effect. */ }
   return {
     update(next) { context = next; controls.forEach(control => control.update()); },
-    dispose() { controls.forEach(control => control.dispose()); editor.dispose(); host.replaceChildren(); },
+    dispose() {
+      mappingViewer.dispose();
+      controls.forEach(control => control.dispose());
+      editor.dispose();
+      host.replaceChildren();
+    },
   };
 }

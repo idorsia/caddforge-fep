@@ -57,9 +57,15 @@ def _picture(node, mapping=()):
     if not mapping:
         mol = Chem.RemoveHs(mol)
     rdDepictor.Compute2DCoords(mol)
-    drawer = rdMolDraw2D.MolDraw2DSVG(230, 153)
-    drawer.drawOptions().clearBackground = False
-    drawer.drawOptions().addAtomIndices = bool(mapping)
+    width, height = (600, 420) if mapping else (230, 153)
+    drawer = rdMolDraw2D.MolDraw2DSVG(width, height)
+    options = drawer.drawOptions()
+    options.clearBackground = False
+    if mapping:
+        options.addAtomIndices = True
+        options.fixedFontSize = 22
+        options.annotationFontScale = 0.85
+        options.setAnnotationColour((0.12, 0.18, 0.24))
     drawer.DrawMolecule(mol, highlightAtoms=list(mapping))
     drawer.FinishDrawing()
     return drawer.GetDrawingText()

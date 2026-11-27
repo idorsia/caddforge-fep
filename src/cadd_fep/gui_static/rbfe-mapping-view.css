@@ -1,0 +1,62 @@
+.rbfe-mapping-dialog {
+  box-sizing: border-box;
+  width: min(74rem, calc(100% - 1.5rem));
+  max-height: calc(100dvh - 1.5rem);
+  padding: clamp(12px, 2vw, 24px);
+  overflow: auto;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.rbfe-mapping-dialog::backdrop { background: #081216a6; }
+.rbfe-mapping-dialog > * + * { margin-top: 12px; }
+.rbfe-mapping-dialog :is(h2, p, figure) { margin: 0; }
+.rbfe-mapping-bar, .rbfe-mapping-zoom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.rbfe-mapping-bar { justify-content: space-between; }
+.rbfe-mapping-dialog footer { justify-content: flex-end; }
+.rbfe-mapping-zoom output { min-width: 4ch; font-variant-numeric: tabular-nums; }
+.rbfe-mapping-diagrams {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.rbfe-mapping-diagrams figcaption {
+  margin-bottom: 6px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.rbfe-mapping-depiction {
+  max-height: min(55dvh, 500px);
+  overflow: auto;
+  background: var(--rbfe-preview, #f3f7f7);
+  color-scheme: light;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.rbfe-mapping-depiction img {
+  display: block;
+  width: var(--rbfe-mapping-zoom);
+  max-width: none;
+  height: auto;
+}
+.rbfe-mapping-dialog table {
+  width: min(100%, 24rem);
+  margin-top: 8px;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.rbfe-mapping-dialog :is(th, td) {
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+@media (max-width: 700px) {
+  .rbfe-mapping-diagrams { grid-template-columns: minmax(0, 1fr); }
+}
