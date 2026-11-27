@@ -9,7 +9,7 @@ import {
   sectionNote,
   textarea,
 } from "../../assets/plugin_uikit.js";
-import { arrangeCards, cardLink, cardSize, cardsOverlap, moveCard } from "./rbfe-canvas-layout.js";
+import { arrangeCards, cardLink, cardSize, moveCard, nearestOpenPosition } from "./rbfe-canvas-layout.js";
 import { connectFullscreen } from "./rbfe-canvas-fullscreen.js";
 
 const apiBase = () => `${window.__BASE_PATH__ || ""}/api/v1/ext/fep`;
@@ -466,6 +466,11 @@ const buildCanvasEditor = (options = {}) => {
   const zoomInButton = makeButton("+");
   const fitButton = makeButton("Fit");
   const arrangeButton = makeButton("Arrange");
+  const layoutMode = document.createElement("select");
+  layoutMode.className = "btn";
+  layoutMode.setAttribute("aria-label", "Network layout");
+  layoutMode.add(new Option("Connected layout", "connected"));
+  layoutMode.add(new Option("Compact grid", "grid"));
   const fullscreenButton = makeButton("Full screen");
   zoomOutButton.setAttribute("aria-label", "Zoom out");
   zoomInButton.setAttribute("aria-label", "Zoom in");
@@ -592,6 +597,17 @@ const buildCanvasEditor = (options = {}) => {
   };
 
   let interaction = null;
+  const visibleCards = new Map();
+  const redrawLinks = new Map();
+  const positionCard = (card, node) => {
+    card.style.left = `${node.layout_x}px`;
+    card.style.top = `${node.layout_y}px`;
+  };
+
+  function arrange(network, reset = false) {
+    const aspect = viewport.clientHeight ? viewport.clientWidth / viewport.clientHeight : 1.5;
+    arrangeCards(network, { reset, mode: layoutMode.value, aspect: Math.max(0.6, Math.min(3, aspect)) });
+  }
 
   const edgeCenter = (edge, nodesById) => {
     const source = nodesById.get(edge.source_id);
@@ -613,7 +629,7 @@ const buildCanvasEditor = (options = {}) => {
     history = []; future = []; signature = "";
     state.network = payload?.network || null;
     if (workbench) {
-      arrangeCards(state.network);
+      arrange(state.network);
       setStatus(actionStatus, "");
     } else {
       enforceMinimumNodeSpacing(state.network);
@@ -974,6 +990,8 @@ const buildCanvasEditor = (options = {}) => {
       undoButton.disabled = !history.length; redoButton.disabled = !future.length;
     }
     applyTransform();
+    visibleCards.clear();
+    redrawLinks.clear();
     nodeLayer.replaceChildren();
     edgeLayer.replaceChildren();
     if (!state.network) {
@@ -1000,15 +1018,8 @@ const buildCanvasEditor = (options = {}) => {
     state.network.edges.filter(edge => visibleIds.has(edge.source_id) && visibleIds.has(edge.target_id)).forEach((edge) => {
       const center = edgeCenter(edge, nodesById);
       if (!center) return;
-      const points = workbench ? cardLink(center.source, center.target) : {
-        x1: center.source.layout_x, y1: center.source.layout_y,
-        x2: center.target.layout_x, y2: center.target.layout_y,
-      };
-      if (!points) return;
-
       const group = document.createElementNS("http://www.w3.org/2000/svg", "g");
       const hitLine = document.createElementNS("http://www.w3.org/2000/svg", "line");
-      for (const [name, value] of Object.entries(points)) hitLine.setAttribute(name, value);
       hitLine.setAttribute("stroke", "transparent");
       hitLine.setAttribute("stroke-width", "18");
       hitLine.setAttribute("stroke-linecap", "round");
@@ -1016,7 +1027,6 @@ const buildCanvasEditor = (options = {}) => {
       group.appendChild(hitLine);
 
       const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
-      for (const [name, value] of Object.entries(points)) line.setAttribute(name, value);
       const selectedEdge = edge.edge_id === state.selectedEdgeId;
       const newExtensionEdge = isNewExtensionEdge(edge.edge_id);
       line.setAttribute("stroke", selectedEdge ? "#0f766e" : (newExtensionEdge ? "#2563eb" : "#94a3b8"));
@@ -1034,8 +1044,6 @@ const buildCanvasEditor = (options = {}) => {
 
       const label = edge.label || `${edge.edge_kind} · sim=${edge.scores?.similarity ?? "n/a"}`;
       const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
-      text.setAttribute("x", String(center.mx));
-      text.setAttribute("y", String(center.my - 8));
       text.setAttribute("text-anchor", "middle");
       text.setAttribute("font-size", "15");
       text.setAttribute("font-weight", "600");
@@ -1068,6 +1076,27 @@ const buildCanvasEditor = (options = {}) => {
           [...edgeLayer.children].find(element => element.dataset.edgeId === edge.edge_id)?.focus();
         });
       }
+      const draw = () => {
+        const { source, target, mx, my } = edgeCenter(edge, nodesById);
+        const points = workbench ? cardLink(source, target) : {
+          x1: source.layout_x, y1: source.layout_y, x2: target.layout_x, y2: target.layout_y,
+        };
+        group.style.display = points ? "" : "none";
+        if (!points) return;
+        for (const [name, value] of Object.entries(points)) {
+          line.setAttribute(name, value);
+          hitLine.setAttribute(name, value);
+        }
+        text.setAttribute("x", String(mx));
+        text.setAttribute("y", String(my - 8));
+      };
+      if (workbench) {
+        for (const id of [edge.source_id, edge.target_id]) {
+          if (!redrawLinks.has(id)) redrawLinks.set(id, []);
+          redrawLinks.get(id).push(draw);
+        }
+      }
+      draw();
       edgeLayer.appendChild(group);
     });
 
@@ -1087,8 +1116,7 @@ const buildCanvasEditor = (options = {}) => {
         [...nodeLayer.children].find(element => element.dataset.ligandId === node.ligand_id)?.focus();
       });
       card.style.position = "absolute";
-      card.style.left = `${Number(node.layout_x)}px`;
-      card.style.top = `${Number(node.layout_y)}px`;
+      positionCard(card, node);
       card.style.transform = "translate(-50%, -50%)";
       const extensionItem = extensionItemForNode(node.ligand_id);
       const selected = state.selectedNodeIds.includes(node.ligand_id);
@@ -1191,11 +1219,12 @@ const buildCanvasEditor = (options = {}) => {
       }
 
       card.addEventListener("pointerdown", (event) => {
-        if (event.button !== 0) return;
+        if (event.button !== 0 || interaction) return;
         event.stopPropagation();
         interaction = {
           type: "drag-node",
-          nodeId: node.ligand_id,
+          node,
+          pointerId: event.pointerId,
           startX: event.clientX,
           startY: event.clientY,
           originX: Number(node.layout_x),
@@ -1211,6 +1240,7 @@ const buildCanvasEditor = (options = {}) => {
         });
       });
 
+      if (workbench) visibleCards.set(node.ligand_id, card);
       nodeLayer.appendChild(card);
     });
 
@@ -1231,9 +1261,10 @@ const buildCanvasEditor = (options = {}) => {
     ) {
       return;
     }
-    if (event.button !== 0) return;
+    if (event.button !== 0 || interaction) return;
     interaction = {
       type: "pan",
+      pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
       originX: state.panX,
@@ -1250,7 +1281,7 @@ const buildCanvasEditor = (options = {}) => {
   });
 
   document.addEventListener("pointermove", (event) => {
-    if (!interaction || !state.network) return;
+    if (interaction?.pointerId !== event.pointerId || !state.network) return;
     const dx = event.clientX - interaction.startX, dy = event.clientY - interaction.startY;
     if (interaction.type === "pan") {
       state.fitted = false;
@@ -1259,21 +1290,35 @@ const buildCanvasEditor = (options = {}) => {
       applyTransform();
       return;
     }
-    const node = state.network.nodes.find(item => item.ligand_id === interaction.nodeId);
-    if (!node) return;
-    const position = {layout_x: interaction.originX + dx / state.zoom, layout_y: interaction.originY + dy / state.zoom};
-    if (workbench && state.network.nodes.some(other => other !== node && cardsOverlap(position, other))) return;
-    if (node.layout_x === position.layout_x && node.layout_y === position.layout_y) return;
-    moveCard(node, position.layout_x, position.layout_y);
-    interaction.moved = true;
-    render(false);
+    if (!interaction.moved) {
+      if (Math.hypot(dx, dy) < 4) return;
+      interaction.moved = true;
+      viewport.setPointerCapture(event.pointerId);
+    }
+    const { node, originX, originY } = interaction;
+    moveCard(node, originX + dx / state.zoom, originY + dy / state.zoom);
+    if (workbench) {
+      const card = visibleCards.get(node.ligand_id);
+      if (card) {
+        card.style.zIndex = "1";
+        positionCard(card, node);
+      }
+      redrawLinks.get(node.ligand_id)?.forEach(draw => draw());
+    } else render(false);
   }, { signal: controller.signal });
 
-  const endInteraction = () => {
-    const didMove = interaction?.type === "drag-node" && interaction.moved;
+  const endInteraction = (event) => {
+    if (interaction?.pointerId !== event.pointerId) return;
+    const { type, moved, node } = interaction;
     interaction = null;
     viewport.style.cursor = "grab";
-    if (didMove) render();
+    if (type !== "drag-node" || !moved) return;
+    if (workbench) {
+      const peers = state.network.nodes.filter(other => other !== node);
+      const { layout_x, layout_y } = nearestOpenPosition(node, peers);
+      moveCard(node, layout_x, layout_y);
+    }
+    render();
   };
   document.addEventListener("pointerup", endInteraction, { signal: controller.signal });
   document.addEventListener("pointercancel", endInteraction, { signal: controller.signal });
@@ -1306,7 +1351,7 @@ const buildCanvasEditor = (options = {}) => {
   }
   fitButton.onclick = fitNetwork;
   arrangeButton.onclick = () => {
-    arrangeCards(state.network, {reset: true});
+    arrange(state.network, true);
     render();
     fitNetwork();
   };
@@ -1382,6 +1427,7 @@ const buildCanvasEditor = (options = {}) => {
     root.style.removeProperty("display");
     root.style.removeProperty("gap");
     toolbar.className = "rbfe-canvas-toolbar";
+    toolbar.insertBefore(layoutMode, deleteEdgeButton);
     toolbar.insertBefore(arrangeButton, deleteEdgeButton);
     fullscreenButton.className = "rbfe-fullscreen-toggle";
     toolbar.append(fullscreenButton);
@@ -1426,7 +1472,7 @@ const buildCanvasEditor = (options = {}) => {
     refresh() { render(); if (state.fitted) fitNetwork(); },
     updateNetwork(next) {
       state.network = next;
-      if (workbench) arrangeCards(next);
+      if (workbench) arrange(next);
       else enforceMinimumNodeSpacing(next);
       render();
       if (state.fitted) fitNetwork();

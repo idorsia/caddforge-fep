@@ -7,6 +7,12 @@ import json
 from pathlib import Path
 
 import pytest
+from caddforge.core.execution import load_result_for_job, submit_workflow
+from caddforge.core.filesystem import atomic_write_json
+from caddforge.core.job import JobStatus
+from rdkit import Chem
+from rdkit.Chem import AllChem
+
 from cadd_fep.openfe_rbfe import RbfeConfig, RbfeWorkflow, engine
 from cadd_fep.openfe_rbfe.analysis import aggregate
 from cadd_fep.openfe_rbfe.network import (
@@ -23,11 +29,6 @@ from cadd_fep.openfe_rbfe.planner import (
     validate_mapping,
     validate_review,
 )
-from caddforge.core.execution import load_result_for_job, submit_workflow
-from caddforge.core.filesystem import atomic_write_json
-from caddforge.core.job import JobStatus
-from rdkit import Chem
-from rdkit.Chem import AllChem
 
 
 @pytest.fixture
@@ -96,6 +97,8 @@ def test_aggregation_preserves_direction_and_requires_both_legs(tmp_path, networ
     assert row["edge_spread"] == ""
     assert "Low adjacent MBAR overlap" in row["quality"]
     assert "half-runs disagree" in row["quality"]
+    view = json.loads((tmp_path / "edges.json").read_text())
+    assert view["network"]["edges"][0]["scores"]["Morgan Tanimoto"] == "0.286"
     _, complete = aggregate(network, 2, records, tmp_path)
     assert not complete
     with files["edges"].open() as handle:
@@ -187,6 +190,8 @@ def test_workbench_can_save_a_reviewed_bundle(tmp_path, network, monkeypatch):
     from fastapi.testclient import TestClient
 
     monkeypatch.setattr(Planner, "score_existing", lambda self, edge: edge.score)
+    network.nodes[0].layout_x = -40.25
+    network.nodes[0].layout_y = 200
     config = build_config(runs_root=tmp_path / "runs", auth_mode="none")
     with TestClient(create_app(config)) as client:
         saved = client.post(
@@ -195,6 +200,19 @@ def test_workbench_can_save_a_reviewed_bundle(tmp_path, network, monkeypatch):
         assert saved.status_code == 200, saved.text
         bundle = Path(saved.json()["path"])
         assert load_bundle(bundle) == network
+        opened = client.post(
+            "/api/v1/ext/fep/rbfe/network/open", json={"network_bundle": str(bundle)}
+        )
+        assert opened.status_code == 200, opened.text
+        first, second = opened.json()["network"]["nodes"]
+        assert (first["layout_x"], first["layout_y"]) == (-40.25, 200)
+        for source, target in ((first, second), (second, first)):
+            comparison = client.post(
+                "/api/v1/ext/fep/rbfe/network/similarity",
+                json={"source": source, "target": target},
+            )
+            assert comparison.status_code == 200, comparison.text
+            assert comparison.json()["morgan_tanimoto"] == pytest.approx(2 / 7)
         validation = client.post(
             "/api/v1/gui/tools/fep/rbfe/validate",
             json={

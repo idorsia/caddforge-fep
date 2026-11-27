@@ -2,12 +2,25 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from itertools import combinations
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from caddforge.core.compression import smart_open
 
 from .network import Edge, Ligand, Network, edge_id, ligand_from_mol, load_bundle
+
+if TYPE_CHECKING:
+    from rdkit.DataStructs import ExplicitBitVect
+
+
+def morgan_fingerprints(nodes: Iterable[Ligand]) -> dict[str, ExplicitBitVect]:
+    """Return radius-2, 2048-bit Morgan fingerprints of the prepared ligands."""
+    from rdkit.Chem import rdFingerprintGenerator
+
+    generator = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=2048)
+    return {node.ligand_id: generator.GetFingerprint(node.molecule()) for node in nodes}
 
 
 def openfe_runtime():
@@ -162,7 +175,6 @@ class Planner:
     def auto(self, added: set[str]) -> Network:
         import networkx as nx
         from rdkit import DataStructs
-        from rdkit.Chem import rdFingerprintGenerator
 
         graph = nx.Graph()
         graph.add_nodes_from(self.nodes)
@@ -173,11 +185,7 @@ class Planner:
             for n in group
         }
         # Rank inexpensive fingerprints first to bound expensive pose mappings.
-        generator = rdFingerprintGenerator.GetMorganGenerator(radius=2)
-        fps = {
-            identifier: generator.GetFingerprint(node.molecule())
-            for identifier, node in self.nodes.items()
-        }
+        fps = morgan_fingerprints(self.nodes.values())
         pairs = set()
         for source in sorted(self.nodes):
             targets = (

@@ -11,7 +11,7 @@ from pathlib import Path
 from caddforge.core.filesystem import atomic_write_json
 
 from .network import Network
-from .planner import components
+from .planner import components, morgan_fingerprints
 
 
 def table(path: Path, fields: list[str], rows: list[dict]) -> Path:
@@ -197,6 +197,7 @@ def aggregate(
     network: Network, repeats: int, records: dict, out: Path
 ) -> tuple[dict, bool]:
     import networkx as nx
+    from rdkit.DataStructs import TanimotoSimilarity
 
     out.mkdir(parents=True, exist_ok=True)
     names = {node.ligand_id: node.display_name for node in network.nodes}
@@ -336,6 +337,8 @@ def aggregate(
                         "fit_uncertainty": entry["uncertainty (kcal/mol)"],
                     }
                 )
+    used = {node for edge in selected for node in (edge.source_id, edge.target_id)}
+    fps = morgan_fingerprints(node for node in network.nodes if node.ligand_id in used)
     network_payload = {
         "nodes": [
             {
@@ -352,6 +355,7 @@ def aggregate(
         status = (
             "Incomplete" if row["ddg"] is None else ("Review" if flags else "No flags")
         )
+        similarity = TanimotoSimilarity(fps[edge.source_id], fps[edge.target_id])
         row.update(quality="; ".join(dict.fromkeys(flags)))
         network_payload["edges"].append(
             {
@@ -359,7 +363,7 @@ def aggregate(
                 "source": edge.source_id,
                 "target": edge.target_id,
                 "kind": "transformation",
-                "scores": {"Quality": status},
+                "scores": {"Quality": status, "Morgan Tanimoto": f"{similarity:.3f}"},
                 "result_label": f"{row['ddg']:.3f} kcal/mol"
                 if row["ddg"] is not None
                 else None,

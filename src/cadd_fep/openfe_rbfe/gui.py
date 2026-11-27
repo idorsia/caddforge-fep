@@ -21,8 +21,8 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from .bridge import suggest
-from .network import Edge, Network, load_bundle, save_bundle
-from .planner import Planner, components, validate_review
+from .network import Edge, Ligand, Network, load_bundle, save_bundle
+from .planner import Planner, components, morgan_fingerprints, validate_review
 from .settings import ManualPair, RbfeConfig, describe, native_settings, repeat_count
 from .workflow import plan_network
 
@@ -46,6 +46,11 @@ class PairRequest(BaseModel):
     network: Network
     source_id: str
     target_id: str
+
+
+class SimilarityRequest(BaseModel):
+    source: Ligand
+    target: Ligand
 
 
 def _picture(node, mapping=()):
@@ -118,6 +123,22 @@ def mappings(payload: PairRequest) -> dict:
         raise HTTPException(422, str(error)) from error
 
 
+@router.post("/similarity")
+def similarity(payload: SimilarityRequest) -> dict[str, float]:
+    from rdkit.DataStructs import TanimotoSimilarity
+
+    try:
+        source, target = payload.source, payload.target
+        fps = morgan_fingerprints((source, target))
+        return {
+            "morgan_tanimoto": TanimotoSimilarity(
+                fps[source.ligand_id], fps[target.ligand_id]
+            )
+        }
+    except (ValueError, RuntimeError) as error:
+        raise HTTPException(422, str(error)) from error
+
+
 def _mapped_edge(edge: Edge, planner: Planner) -> dict:
     return {
         "edge": edge.model_dump(mode="json"),
@@ -130,7 +151,6 @@ def _mapped_edge(edge: Edge, planner: Planner) -> dict:
 def bridge(payload: PairRequest) -> dict:
     try:
         routes = suggest(payload.network, payload.source_id, payload.target_id)
-        from .network import Ligand
 
         for route in routes:
             for node in route["nodes"]:

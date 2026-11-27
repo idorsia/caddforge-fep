@@ -11,7 +11,7 @@ from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from caddforge.core.compression import smart_open
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, FiniteFloat, model_validator
 
 MAX_NETWORK_BYTES = 64 * 1024 * 1024
 MAX_LIGANDS = 500
@@ -40,6 +40,8 @@ class Ligand(BaseModel):
     source_record_index: int = Field(ge=1)
     source_kind: Literal["sdf", "graphml", "septop", "generated"] = "sdf"
     partial_charges: list[float] | None = None
+    layout_x: FiniteFloat | None = None
+    layout_y: FiniteFloat | None = None
 
     def molecule(self):
         from rdkit import Chem

@@ -5,7 +5,7 @@ from __future__ import annotations
 from itertools import combinations, pairwise, product
 
 from .network import Edge, Ligand, Network, ligand_from_mol
-from .planner import Planner
+from .planner import Planner, morgan_fingerprints
 
 
 def _generated(network: Network, a: Ligand, b: Ligand) -> list[Ligand]:
@@ -113,15 +113,10 @@ def _generated(network: Network, a: Ligand, b: Ligand) -> list[Ligand]:
 def _paths(network: Network, a: str, b: str, generated: list[Ligand]) -> list[dict]:
     import networkx as nx
     from rdkit import DataStructs
-    from rdkit.Chem import rdFingerprintGenerator
 
     draft = network.model_copy(update={"nodes": [*network.nodes, *generated]})
     planner = Planner(draft)
-    generator = rdFingerprintGenerator.GetMorganGenerator(radius=2)
-    fps = {
-        key: generator.GetFingerprint(node.molecule())
-        for key, node in planner.nodes.items()
-    }
+    fps = morgan_fingerprints(planner.nodes.values())
     ids = sorted(
         fps,
         key=lambda key: (

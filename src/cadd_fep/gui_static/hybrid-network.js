@@ -9,6 +9,7 @@ export function mount(host, initial) {
   let busy = false, loading = false, dirty = false;
   let selection = [], selectedEdge = null, choices = [], routes = [];
   let groups = [], reviewSelection = null;
+  const similarities = new Map();
   const storageKey = `caddforge:hybrid-rbfe:${window.__BASE_PATH__ || ''}:${initial.draftId}`;
   const root = document.createElement('div');
   root.className = 'network-editor';
@@ -56,6 +57,20 @@ export function mount(host, initial) {
   async function request(action, body) {
     return context.apiPost(`${endpoint}/${action}`, {
       body: JSON.stringify(body), headers: {'Content-Type': 'application/json'}, signal: context.signal,
+    });
+  }
+
+  function showSimilarity(source, target) {
+    const label = text(inspector, 'Morgan Tanimoto: calculating…');
+    label.title = 'Radius 2 · 2,048 bits · prepared ligands with explicit hydrogens';
+    const key = JSON.stringify([source.ligand_id, target.ligand_id].sort());
+    const lookup = similarities.get(key) ?? request('similarity', {source, target});
+    similarities.set(key, lookup);
+    void lookup.then(({morgan_tanimoto}) => {
+      label.textContent = `Morgan Tanimoto: ${morgan_tanimoto.toFixed(3)}`;
+    }, () => {
+      if (similarities.get(key) === lookup) similarities.delete(key);
+      label.textContent = 'Morgan Tanimoto unavailable';
     });
   }
 
@@ -129,6 +144,10 @@ export function mount(host, initial) {
       if (edge) {
         text(inspector, `${names.get(edge.source_id)} → ${names.get(edge.target_id)}`, 'h4');
         text(inspector, `Mapping score ${edge.score.toFixed(2)} · ${Object.keys(edge.atom_map).length} mapped atoms`);
+        showSimilarity(
+          network.nodes.find(node => node.ligand_id === edge.source_id),
+          network.nodes.find(node => node.ligand_id === edge.target_id),
+        );
         button('Inspect or replace mapping', () => inspectPair(edge.source_id, edge.target_id), inspector);
         if (edge.score < network.minimum_score && !edge.weak_accepted) {
           button('Accept weak mapping', () => {
