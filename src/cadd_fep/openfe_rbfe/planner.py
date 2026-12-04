@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from importlib.metadata import PackageNotFoundError, version
 from itertools import combinations
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -14,6 +15,8 @@ from .network import Edge, Ligand, Network, edge_id, ligand_from_mol, load_bundl
 if TYPE_CHECKING:
     from rdkit.DataStructs import ExplicitBitVect
 
+REQUIRED_OPENFE_VERSION = "1.13.0"
+
 
 def morgan_fingerprints(nodes: Iterable[Ligand]) -> dict[str, ExplicitBitVect]:
     """Return radius-2, 2048-bit Morgan fingerprints of the prepared ligands."""
@@ -23,17 +26,28 @@ def morgan_fingerprints(nodes: Iterable[Ligand]) -> dict[str, ExplicitBitVect]:
     return {node.ligand_id: generator.GetFingerprint(node.molecule()) for node in nodes}
 
 
-def openfe_runtime():
-    from importlib.metadata import version
+def installed_openfe_version() -> str | None:
+    """Read the OpenFE distribution version without importing the engine."""
+    try:
+        return version("openfe")
+    except PackageNotFoundError:
+        return None
 
+
+def openfe_runtime():
+    installed = installed_openfe_version()
+    if installed is None:
+        raise ValueError(f"Install OpenFE {REQUIRED_OPENFE_VERSION} for Hybrid RBFE")
+    if installed != REQUIRED_OPENFE_VERSION:
+        raise ValueError(
+            f"Hybrid RBFE requires OpenFE {REQUIRED_OPENFE_VERSION}. Installed version is {installed}"
+        )
     try:
         import openfe
     except ImportError as error:
         raise ValueError(
-            f"Install the qualified OpenFE 1.13.0 environment: {error}"
+            f"Install the qualified OpenFE {REQUIRED_OPENFE_VERSION} environment: {error}"
         ) from error
-    if version("openfe") != "1.13.0":
-        raise ValueError("Hybrid RBFE requires qualified OpenFE 1.13.0")
     return openfe
 
 

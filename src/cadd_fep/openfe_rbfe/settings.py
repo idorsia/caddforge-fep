@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from ..openfe_abfe.defaults import coerce_setting_value
 from ..openfe_abfe.settings_gui import _nullable, _unit, serial
-from .planner import openfe_runtime
+from .planner import REQUIRED_OPENFE_VERSION, openfe_runtime
 
 COMMON = {
     "protocol_repeats": ("Independent repeats per leg", None, 3),
@@ -188,7 +188,7 @@ def describe(data: dict[str, Any]) -> dict[str, Any]:
     if find_spec("openfe") is None:
         source = "reference"
         notes.append(
-            "OpenFE 1.13.0 reference defaults. Native validation requires the OpenFE environment."
+            f"OpenFE {REQUIRED_OPENFE_VERSION} reference defaults. Native validation requires the OpenFE environment."
         )
         for path, (label, unit, default) in COMMON.items():
             value = overrides.get(path, default)
@@ -268,7 +268,7 @@ def describe(data: dict[str, Any]) -> dict[str, Any]:
         walk(baseline, current)
     return {
         "engine_name": "OpenFE",
-        "engine_version": "1.13.0",
+        "engine_version": REQUIRED_OPENFE_VERSION,
         "source": source,
         "warnings": notes,
         "fields": records,

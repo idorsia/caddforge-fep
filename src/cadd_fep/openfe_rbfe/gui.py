@@ -15,6 +15,7 @@ from caddforge.gui import (
     GuiResultActionSpec,
     GuiResultView,
     GuiSettingsSpec,
+    GuiSetupWarning,
     GuiToolSpec,
 )
 from fastapi import APIRouter, HTTPException, Request
@@ -22,7 +23,14 @@ from pydantic import BaseModel, Field
 
 from .bridge import suggest
 from .network import Edge, Ligand, Network, load_bundle, save_bundle
-from .planner import Planner, components, morgan_fingerprints, validate_review
+from .planner import (
+    REQUIRED_OPENFE_VERSION,
+    Planner,
+    components,
+    installed_openfe_version,
+    morgan_fingerprints,
+    validate_review,
+)
 from .settings import ManualPair, RbfeConfig, describe, native_settings, repeat_count
 from .workflow import plan_network
 
@@ -281,6 +289,24 @@ def config_preparer(data: dict, **kwargs) -> dict:
     return data
 
 
+def setup_warnings() -> tuple[GuiSetupWarning, ...]:
+    """Warn about the planning environment before the network editor mounts."""
+    installed = installed_openfe_version()
+    if installed == REQUIRED_OPENFE_VERSION:
+        return ()
+    requirement = (
+        f"Hybrid RBFE requires OpenFE {REQUIRED_OPENFE_VERSION} on the GUI server."
+    )
+    if installed is None:
+        return (GuiSetupWarning("OpenFE is missing", requirement),)
+    return (
+        GuiSetupWarning(
+            "OpenFE version mismatch",
+            f"This GUI server has OpenFE {installed}. {requirement}",
+        ),
+    )
+
+
 def tool_spec() -> GuiToolSpec:
     return GuiToolSpec(
         "fep/rbfe",
@@ -288,6 +314,7 @@ def tool_spec() -> GuiToolSpec:
         "Plan a ligand network and calculate relative binding free energies.",
         "Free energy",
         "network",
+        setup_warnings=setup_warnings,
         groups=(
             GuiFieldGroup(
                 "Prepared structures", ("protein_pdb", "ligand_sdfs"), step="inputs"

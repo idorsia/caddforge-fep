@@ -226,6 +226,48 @@ def test_workbench_can_save_a_reviewed_bundle(tmp_path, network, monkeypatch):
         assert validation.json()["valid"], validation.text
 
 
+@pytest.mark.parametrize(
+    ("installed", "title"),
+    [
+        ("1.13.0", None),
+        ("1.14.0", "OpenFE version mismatch"),
+        (None, "OpenFE is missing"),
+    ],
+)
+def test_workbench_warns_about_openfe_on_setup(tmp_path, monkeypatch, installed, title):
+    from caddforge_gui.app import build_config, create_app
+    from fastapi.testclient import TestClient
+
+    from cadd_fep.openfe_rbfe import planner
+
+    def read_version(package):
+        assert package == "openfe"
+        if installed is None:
+            raise planner.PackageNotFoundError(package)
+        return installed
+
+    monkeypatch.setattr(planner, "version", read_version)
+    config = build_config(runs_root=tmp_path / "runs", auth_mode="none")
+    with TestClient(create_app(config)) as client:
+        catalog = client.get("/api/v1/gui/tools")
+        assert catalog.status_code == 200
+        rbfe = next(
+            item for item in catalog.json()["items"] if item["tool_id"] == "fep/rbfe"
+        )
+        assert "setup_warnings" not in rbfe
+        response = client.get("/api/v1/gui/tools/fep/rbfe")
+        assert response.status_code == 200, response.text
+        warnings = response.json()["setup_warnings"]
+        if title is None:
+            assert warnings == []
+        else:
+            assert len(warnings) == 1
+            assert warnings[0]["title"] == title
+            assert "requires OpenFE 1.13.0" in warnings[0]["message"]
+            if installed:
+                assert installed in warnings[0]["message"]
+
+
 def test_disconnected_network_requires_an_explicit_selection(network):
     del network.edges[:]
     with pytest.raises(ValueError, match="Select at least one transformation"):
