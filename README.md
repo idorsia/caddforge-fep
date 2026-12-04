@@ -2,7 +2,7 @@
 
 Install this plugin with `python -m pip install caddforge-fep`. It depends directly
 on `caddforge-core`; Python imports and CLI commands still use `caddforge`.
-This release (0.8.0) requires `caddforge-core>=0.24.0`; GUI integrations use `caddforge-gui>=0.7.0`.
+FEP 0.9.0 requires `caddforge-core>=0.26.1`; its GUI extra requires `caddforge-gui>=0.9.0`. Hybrid RBFE requires OpenFE 1.13.0.
 For the complete public toolbox, including user-facing extras, install
 `python -m pip install caddforge`. When migrating an existing environment, uninstall
 the former `caddforge` core distribution before installing renamed core and updated plugins.
