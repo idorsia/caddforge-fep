@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from caddforge.core.filesystem import copy_verified
@@ -15,7 +17,6 @@ from caddforge.gui import (
     GuiResultActionSpec,
     GuiResultView,
     GuiSettingsSpec,
-    GuiSetupWarning,
     GuiToolSpec,
 )
 from fastapi import APIRouter, HTTPException, Request
@@ -33,6 +34,9 @@ from .planner import (
 )
 from .settings import ManualPair, RbfeConfig, describe, native_settings, repeat_count
 from .workflow import plan_network
+
+if TYPE_CHECKING:
+    from caddforge.gui import GuiSetupWarning
 
 router = APIRouter(prefix="/rbfe/network")
 
@@ -291,6 +295,8 @@ def config_preparer(data: dict, **kwargs) -> dict:
 
 def setup_warnings() -> tuple[GuiSetupWarning, ...]:
     """Warn about the planning environment before the network editor mounts."""
+    from caddforge.gui import GuiSetupWarning
+
     installed = installed_openfe_version()
     if installed == REQUIRED_OPENFE_VERSION:
         return ()
@@ -308,13 +314,12 @@ def setup_warnings() -> tuple[GuiSetupWarning, ...]:
 
 
 def tool_spec() -> GuiToolSpec:
-    return GuiToolSpec(
+    spec = GuiToolSpec(
         "fep/rbfe",
         "OpenFE Hybrid RBFE",
         "Plan a ligand network and calculate relative binding free energies.",
         "Free energy",
         "network",
-        setup_warnings=setup_warnings,
         groups=(
             GuiFieldGroup(
                 "Prepared structures", ("protein_pdb", "ligand_sdfs"), step="inputs"
@@ -372,3 +377,6 @@ def tool_spec() -> GuiToolSpec:
             ),
         ),
     )
+    if hasattr(spec, "setup_warnings"):
+        return replace(spec, setup_warnings=setup_warnings)
+    return spec

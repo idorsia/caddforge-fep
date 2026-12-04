@@ -235,10 +235,14 @@ def test_workbench_can_save_a_reviewed_bundle(tmp_path, network, monkeypatch):
     ],
 )
 def test_workbench_warns_about_openfe_on_setup(tmp_path, monkeypatch, installed, title):
+    from caddforge.gui import GuiToolSpec
     from caddforge_gui.app import build_config, create_app
     from fastapi.testclient import TestClient
 
     from cadd_fep.openfe_rbfe import planner
+
+    if not hasattr(GuiToolSpec, "setup_warnings"):
+        pytest.skip("Requires the workbench setup warning contract")
 
     def read_version(package):
         assert package == "openfe"
