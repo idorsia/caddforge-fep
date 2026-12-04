@@ -92,7 +92,7 @@ def qualify_observer() -> dict[str, Any]:
 
 
 @contextmanager
-def qualified_observation(writer: EngineTelemetry) -> Iterator[None]:
+def qualified_observation(writer: EngineTelemetry, *, hybrid_leg: str | None = None) -> Iterator[None]:
     """Record qualification and install only compatible observational hooks."""
     result = qualify_observer()
     logger.log(logging.INFO if result["status"] == "passed" else logging.WARNING,
@@ -103,7 +103,8 @@ def qualified_observation(writer: EngineTelemetry) -> Iterator[None]:
             atomic_write_json(writer.path.with_suffix(".qualification.json"), result)
         except Exception:
             logger.warning("Unable to retain optional telemetry qualification", exc_info=True)
-    with observe_openfe(writer, timing_enabled=result["status"] != "incompatible"):
+    observer_options = {"hybrid_leg": hybrid_leg} if hybrid_leg is not None else {}
+    with observe_openfe(writer, timing_enabled=result["status"] != "incompatible", **observer_options):
         yield
 
 
@@ -218,9 +219,10 @@ def observed_command(
 class OpenFEObserver:
     """Copy existing unit identities and production timing into local sidecars."""
 
-    def __init__(self, writer: EngineTelemetry, *, timing_enabled: bool = True) -> None:
+    def __init__(self, writer: EngineTelemetry, *, timing_enabled: bool = True, hybrid_leg: str | None = None) -> None:
         self.writer = writer
         self.timing_enabled = timing_enabled
+        self.hybrid_leg = hybrid_leg
         self.active: ContextVar[dict | None] = ContextVar(
             "caddforge_openfe_unit", default=None
         )
@@ -245,7 +247,7 @@ class OpenFEObserver:
     def enter(self, unit: Any) -> dict | None:
         # Attribute identity comes from the actual executing unit; never create
         # a second DAG or guess a repeat from filenames or modification times.
-        leg = getattr(unit, "simtype", None)
+        leg = self.hybrid_leg or getattr(unit, "simtype", None)
         if leg not in {"complex", "solvent"}:
             return None
         roles = {"Setup": "preparation", "Sim": "simulation", "Analysis": "analysis"}
@@ -258,7 +260,7 @@ class OpenFEObserver:
         inputs = unit.inputs
         repeat = str(inputs["repeat_id"])
         settings = inputs["protocol"].settings
-        total_legs = 2 * settings.protocol_repeats
+        total_legs = (1 if self.hybrid_leg else 2) * settings.protocol_repeats
         if repeat not in self.repeats[leg]:
             self.repeats[leg].append(repeat)
         ordinal = self.repeats[leg].index(repeat) + 1
@@ -266,7 +268,8 @@ class OpenFEObserver:
         self.attempts[key] += 1
         identity = f"{key}/attempt-{self.attempts[key]}"
         name = f"{leg.capitalize()} · repeat {ordinal}/{settings.protocol_repeats}"
-        sim_settings = getattr(settings, f"{leg}_simulation_settings")
+        sim_settings = (settings.simulation_settings if self.hybrid_leg
+                        else getattr(settings, f"{leg}_simulation_settings"))
         target = sim_settings.early_termination_target_error
         maximum = target is not None and float(target.m) > 0
         record = {
@@ -297,7 +300,7 @@ class OpenFEObserver:
         self.writer.emit(
             force=True,
             kind="tasks",
-            label="ABFE legs",
+            label="RBFE legs" if self.hybrid_leg else "ABFE legs",
             counts={
                 "COMPLETED": len(self.completed),
                 "RUNNING": running,
@@ -380,12 +383,12 @@ class OpenFEObserver:
 
 
 @contextmanager
-def observe_openfe(writer: EngineTelemetry, *, timing_enabled: bool = True) -> Iterator[None]:
+def observe_openfe(writer: EngineTelemetry, *, timing_enabled: bool = True, hybrid_leg: str | None = None) -> Iterator[None]:
     """Delegate every original call exactly once, restoring methods on all exits."""
     from gufe.protocols.protocolunit import ProtocolUnit
     from openmmtools.multistate import MultiStateSampler
 
-    observer = OpenFEObserver(writer, timing_enabled=timing_enabled)
+    observer = OpenFEObserver(writer, timing_enabled=timing_enabled, hybrid_leg=hybrid_leg)
     original_execute, original_timing = (
         ProtocolUnit.execute,
         getattr(MultiStateSampler, "_update_timing", None),
