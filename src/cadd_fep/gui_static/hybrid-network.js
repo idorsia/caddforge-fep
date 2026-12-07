@@ -12,9 +12,11 @@ export function mount(host, initial) {
   let topologyReport = null, previewMode = null, previewCanvas = null;
   let comparisonHub = '', publishedComparison = false, comparisonBasis = '';
   let connectionSuggestions = null, connectionsBasis = '', reviewingWeak = false;
+  let datasetPreview = null, appliedDataset = null;
   const previews = new Map();
   const similarities = new Map();
   const storageKey = `caddforge:hybrid-rbfe:${window.__BASE_PATH__ || ''}:${initial.draftId}`;
+  const previewKey = `${storageKey}:dataset-preview`;
   const root = document.createElement('div');
   root.className = 'network-editor';
   const toolbar = document.createElement('div');
@@ -89,7 +91,7 @@ export function mount(host, initial) {
     save.disabled = busy || !editor.getNetwork() || !dirty || previewMode !== null;
     try {
       if (value) localStorage.setItem(storageKey, JSON.stringify({
-        network: editor.getNetwork(), reviewSelection,
+        network: editor.getNetwork(), reviewSelection, appliedDataset,
       }));
       else localStorage.removeItem(storageKey);
     } catch {
@@ -101,7 +103,7 @@ export function mount(host, initial) {
     if (busy) return;
     busy = true;
     context.setBusy(true);
-    root.inert = true;
+    for (const element of [toolbar, fields, connections, compare, graphHost]) element.inert = true;
     status.textContent = label;
     try {
       await fn();
@@ -109,7 +111,7 @@ export function mount(host, initial) {
       if (!context.signal.aborted) status.textContent = error.message || String(error);
     } finally {
       busy = false;
-      root.inert = false;
+      for (const element of [toolbar, fields, connections, compare, graphHost]) element.inert = false;
       context.setBusy(false);
       save.disabled = !dirty || previewMode !== null;
     }
@@ -320,7 +322,6 @@ export function mount(host, initial) {
 
   const build = button('Build or extend', () => void work('Planning candidate edges…', async () => {
     const network = editor.getNetwork();
-    if (context.config.validation_sdf) throw new Error('Continue to Review to plan from the affinity dataset.');
     const next = await request('plan', {...inputs(), draft: network || null});
     resetComparison();
     setNetwork(next, true);
@@ -350,8 +351,15 @@ export function mount(host, initial) {
     }
     const result = await request('save', network);
     context.onChange({network_bundle: result.path, protein_pdb: null, ligand_sdfs: [],
-                      input_networks: [], cofactor_sdfs: [], operation_mode: 'run', compare_topologies: false});
+                      input_networks: [], cofactor_sdfs: [], operation_mode: 'run', compare_topologies: false,
+                      validation_sdf: null});
+    if (appliedDataset) {
+      appliedDataset = null;
+      rememberPreview(null);
+      resetComparison();
+    }
     setDirty(false);
+    renderCompare();
     status.textContent = 'Reviewed network saved.';
   }), toolbar, true);
   save.disabled = true;
@@ -363,6 +371,7 @@ export function mount(host, initial) {
     previewMode = null;
     publishedComparison = false;
     comparisonBasis = '';
+    datasetPreview = null;
     previews.clear();
   }
 
@@ -416,7 +425,7 @@ export function mount(host, initial) {
   function renderConnections() {
     connections.replaceChildren();
     const network = editor.getNetwork();
-    if (!network || context.config.validation_sdf || previews.has(previewMode)) return;
+    if (!network || (context.config.validation_sdf && !appliedDataset) || previews.has(previewMode)) return;
     if (connectionSuggestions && connectionsBasis !== comparisonKey(network)) connectionSuggestions = null;
     const pending = pendingWeak(network);
     if (groups.length < 2 && !pending.length) return;
@@ -538,20 +547,73 @@ export function mount(host, initial) {
       : 'No connected alternatives found with the current mapping settings.';
   }
 
+  function datasetInputs(config = context.config) {
+    return {
+      validation_sdf: config.validation_sdf, protein_pdb: config.protein_pdb,
+      validation: config.validation, cofactor_sdfs: config.cofactor_sdfs || [],
+      validation_topology: config.validation_topology ?? config.planning_mode ?? 'automatic',
+      reference: config.reference, star_hub: config.star_hub,
+      allow_charge_change: config.allow_charge_change, minimum_mapping_score: config.minimum_mapping_score,
+    };
+  }
+
+  function rememberPreview(value) {
+    try {
+      if (value) sessionStorage.setItem(previewKey, JSON.stringify(value));
+      else sessionStorage.removeItem(previewKey);
+    } catch { /* The preview remains available until this editor closes. */ }
+  }
+
+  function fetchPreview(id, mode) {
+    const query = mode ? `?topology=${encodeURIComponent(mode)}` : '';
+    return context.apiGet(`${endpoint}/dataset-preview/${encodeURIComponent(id)}${query}`, {signal: context.signal});
+  }
+
+  async function generateDatasetPreview(previous = null) {
+    const payload = datasetInputs();
+    const basis = JSON.stringify(payload);
+    try {
+      const {preview_id: id} = previous || await request('dataset-preview', payload);
+      rememberPreview({preview_id: id, basis});
+      let result = await fetchPreview(id);
+      while (result.status === 'running' && !context.signal.aborted) {
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        if (context.signal.aborted) return;
+        result = await fetchPreview(id);
+      }
+      if (context.signal.aborted || basis !== JSON.stringify(datasetInputs())) return;
+      resetComparison();
+      datasetPreview = id;
+      topologyReport = result.report;
+      const preferred = result.report.selected;
+      if (preferred && !appliedDataset) {
+        previews.set(preferred, await fetchPreview(id, preferred));
+        previewMode = preferred;
+      }
+      renderCompare();
+      status.textContent = preferred
+        ? 'Review the validation maps and apply one to your network.'
+        : 'No validation map is available. Review the mapping and affinity settings in Inputs.';
+    } catch (error) {
+      if (!context.signal.aborted) rememberPreview(null);
+      throw error;
+    }
+  }
+
   function renderCompare() {
     compare.replaceChildren();
     renderConnections();
     const dataset = Boolean(context.config.validation_sdf);
     build.hidden = open.hidden = dataset;
     fields.hidden = dataset;
-    graphHost.hidden = dataset;
-    search.hidden = filter.hidden = dataset;
-    save.hidden = dataset;
-    const active = !dataset && previews.get(previewMode);
+    const active = previews.get(previewMode);
+    graphHost.hidden = dataset && !active && !appliedDataset;
+    search.hidden = filter.hidden = dataset && !appliedDataset;
+    save.hidden = dataset && !appliedDataset;
     showNetworkPreview(active);
     build.disabled = open.disabled = Boolean(active);
     save.disabled = busy || !dirty || Boolean(active);
-    if (dataset) {
+    if (dataset && !datasetPreview) {
       const topology = context.config.validation_topology ?? context.config.planning_mode ?? 'automatic';
       const labels = {star: 'Star', spanning_tree: 'Minimal spanning tree', redundant: 'Minimal redundant', lomap: 'LOMAP'};
       text(compare, labels[topology] ? `Plan a ${labels[topology]} validation map` : 'Compare validation maps', 'h3');
@@ -560,18 +622,22 @@ export function mount(host, initial) {
         : labels[topology]
           ? 'The planner selects compounds for this topology and reports affinity coverage.'
           : 'The planner compares four topologies and reports which affinity bins each one can cover.';
-      text(compare, description + ' Continue to Review to submit planning only.');
-      if (dirty || context.config.network_bundle || context.config.input_networks?.length) {
+      text(compare, description);
+      if ((!appliedDataset && dirty) || context.config.network_bundle || context.config.input_networks?.length) {
         text(compare, 'A structure-based network is still attached to this draft.');
         button('Start a fresh dataset plan', () => {
           if (dirty && !window.confirm('Discard unsaved edits from the current network draft?')) return;
           editor.clearNetwork();
+          appliedDataset = null;
           setDirty(false);
           resetComparison();
           context.onChange({network_bundle:null, input_networks:[], ligand_sdfs:[], proposal_job_id:null, manual_pairs:[],
                             operation_mode:'plan', planning_mode:'automatic'});
           renderCompare();
         }, compare);
+      } else {
+        button('Generate validation map', () => void work('Selecting compounds and scoring atom mappings…',
+          () => generateDatasetPreview()), compare, true);
       }
       return;
     }
@@ -594,9 +660,10 @@ export function mount(host, initial) {
       controls.append(hubLabel);
       return;
     }
-    const requested = publishedComparison && topologyReport.requested_topology !== 'automatic'
+    const requested = (publishedComparison || datasetPreview) && topologyReport.requested_topology !== 'automatic'
       ? topologyReport.requested_topology : null;
-    text(compare, requested ? 'Planned validation map' : 'Compare topologies', 'h3');
+    text(compare, requested ? 'Planned validation map' : datasetPreview ? 'Validation map options' : 'Compare topologies', 'h3');
+    if (datasetPreview) text(compare, 'Preview a map, apply it, then save the network before continuing to the calculation.');
     if (topologyReport.eligible_records > topologyReport.candidate_records) {
       text(compare, `Mapped a shortlist of ${topologyReport.candidate_records} from ${topologyReport.eligible_records} eligible poses. Coverage reflects that search.`, 'small');
     }
@@ -630,15 +697,17 @@ export function mount(host, initial) {
       compare.append(explanation);
     }
     compare.append(cards);
-    const currentCard = button('Current network', () => {
-      previewMode = null;
-      renderCompare();
-      compare.querySelector('[aria-pressed="true"]')?.focus();
-      status.textContent = 'Current network.';
-    }, cards);
-    currentCard.className = 'backend-card rbfe-proposal-card';
-    currentCard.setAttribute('aria-pressed', String(previewMode === null));
-    if (current) text(currentCard, `${current.nodes.length} ligands · ${current.edges.length} edges`, 'small');
+    if (current) {
+      const currentCard = button('Current network', () => {
+        previewMode = null;
+        renderCompare();
+        compare.querySelector('[aria-pressed="true"]')?.focus();
+        status.textContent = 'Current network.';
+      }, cards);
+      currentCard.className = 'backend-card rbfe-proposal-card';
+      currentCard.setAttribute('aria-pressed', String(previewMode === null));
+      text(currentCard, `${current.nodes.length} ligands · ${current.edges.length} edges`, 'small');
+    }
     for (const option of topologyReport.options) {
       const label = option.label + (option.topology === requested ? ' · Requested'
         : option.topology === topologyReport.recommended ? ' · Recommended' : '');
@@ -652,7 +721,9 @@ export function mount(host, initial) {
           show();
           compare.querySelector('[aria-pressed="true"]')?.focus();
         } else void work('Opening topology preview…', async () => {
-          previews.set(option.topology, await request('proposals', {job_id: context.config.proposal_job_id, topology: option.topology}));
+          const candidate = datasetPreview ? await fetchPreview(datasetPreview, option.topology)
+            : await request('proposals', {job_id: context.config.proposal_job_id, topology: option.topology});
+          previews.set(option.topology, candidate);
           show();
           requestAnimationFrame(() => {
             if (!context.signal.aborted) compare.querySelector('[aria-pressed="true"]')?.focus();
@@ -670,13 +741,17 @@ export function mount(host, initial) {
     }
     const info = topologyReport.options.find(option => option.topology === previewMode);
     const candidate = previews.get(previewMode);
-    if (!publishedComparison) {
+    if (!publishedComparison && !datasetPreview) {
       button('Change star hub or recompare', () => {
         previewMode = null;
         topologyReport = null;
         renderCompare();
         compare.querySelector('button')?.focus();
       }, compare);
+    }
+    if (datasetPreview) {
+      button('Regenerate validation maps', () => void work('Selecting compounds and scoring atom mappings…',
+        () => generateDatasetPreview()), compare);
     }
     if (!info || !candidate) return;
     const details = document.createElement('div');
@@ -725,8 +800,9 @@ export function mount(host, initial) {
       if (dirty && !window.confirm('Replace the current unsaved network edits with this topology?')) return;
       const copy = {network: structuredClone(previewCanvas.getNetwork())};
       previewMode = null;
+      if (datasetPreview) appliedDataset = JSON.stringify(datasetInputs());
       setNetwork(copy, true);
-      comparisonBasis = comparisonKey(copy.network);
+      if (!datasetPreview) comparisonBasis = comparisonKey(copy.network);
       reviewingWeak = pendingWeak(copy.network).length > 0;
       status.textContent = info.unreviewed_weak
         ? 'Topology applied. Review the listed weak mappings before saving.'
@@ -820,13 +896,20 @@ export function mount(host, initial) {
   }
   try {
     const previous = JSON.parse(localStorage.getItem(storageKey) || 'null');
-    if (previous?.network) {
+    const basis = JSON.stringify(datasetInputs());
+    if (previous?.network && (!previous.appliedDataset || previous.appliedDataset === basis)) {
+      appliedDataset = previous.appliedDataset || null;
       setNetwork(previous, true);
       reviewSelection = previous.reviewSelection;
       renderCompare();
       inspect();
+    } else if (previous?.appliedDataset) {
+      setDirty(false);
     }
-    if (context.config.proposal_job_id || (!dirty && context.config.network_bundle)) {
+    const inProgress = JSON.parse(sessionStorage.getItem(previewKey) || 'null');
+    if (context.config.validation_sdf && inProgress?.basis === basis) {
+      void work('Opening validation maps…', () => generateDatasetPreview(inProgress));
+    } else if (!context.config.validation_sdf && (context.config.proposal_job_id || (!dirty && context.config.network_bundle))) {
       void work('Opening reviewed network…', loadReview);
     }
   } catch { /* A corrupt browser draft has no scientific effect. */ }
@@ -835,8 +918,7 @@ export function mount(host, initial) {
       const refresh = Boolean(next.config.validation_sdf) !== Boolean(context.config.validation_sdf)
         || (next.config.validation_sdf && (
           next.config.network_bundle !== context.config.network_bundle
-          || next.config.validation_topology !== context.config.validation_topology
-          || next.config.planning_mode !== context.config.planning_mode
+          || JSON.stringify(datasetInputs(next.config)) !== JSON.stringify(datasetInputs())
         ));
       context = next;
       controls.forEach(control => control.update());

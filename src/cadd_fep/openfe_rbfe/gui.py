@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+from collections import OrderedDict
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
-from threading import BoundedSemaphore
+from tempfile import TemporaryDirectory
+from threading import BoundedSemaphore, Lock
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -26,6 +29,7 @@ from caddforge.gui import (
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from .affinity import ValidationSettings
 from .bridge import suggest
 from .depictions import picture as _picture
 from .network import Edge, Ligand, Network, load_bundle, save_bundle
@@ -43,14 +47,26 @@ from .proposals import (
     suggest_connections,
     topology_proposals,
 )
-from .settings import ManualPair, RbfeConfig, describe, native_settings, repeat_count
-from .workflow import plan_network
+from .settings import (
+    ManualPair,
+    RbfeConfig,
+    ValidationTopology,
+    describe,
+    native_settings,
+    repeat_count,
+)
+from .workflow import _publish_proposals, plan_network
 
 if TYPE_CHECKING:
     from caddforge.gui import GuiSetupWarning
 
 router = APIRouter(prefix="/rbfe/network")
 _preview_slots = BoundedSemaphore(2)
+_dataset_workers = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rbfe-preview")
+_dataset_lock = Lock()
+_dataset_previews: OrderedDict[
+    tuple[Path, str], tuple[TemporaryDirectory, Future[dict[str, Path]]]
+] = OrderedDict()
 
 
 class DraftInputs(BaseModel):
@@ -176,6 +192,74 @@ class ProposalRequest(BaseModel):
     topology: str | None = None
 
 
+class DatasetPreviewInputs(BaseModel):
+    validation_sdf: Path
+    protein_pdb: Path
+    validation: ValidationSettings
+    validation_topology: ValidationTopology = "automatic"
+    cofactor_sdfs: list[Path] = Field(default_factory=list)
+    reference: str | None = None
+    star_hub: str | None = None
+    allow_charge_change: bool | None = None
+    minimum_mapping_score: float | None = Field(None, ge=0, le=1)
+
+
+@router.post("/dataset-preview", status_code=202)
+def start_dataset_preview(payload: DatasetPreviewInputs, request: Request) -> dict:
+    """Plan with the same worker routine as the CLI without registering a job."""
+    state_root = request.app.state.workbench.state_root
+    config = RbfeConfig(operation_mode="plan", **payload.model_dump())
+    with _dataset_lock:
+        if any(not future.done() for _, future in _dataset_previews.values()):
+            raise HTTPException(
+                429,
+                "A dataset preview is already running. Try again after it finishes.",
+            )
+        if len(_dataset_previews) >= 4:
+            _, (previous, _) = _dataset_previews.popitem(last=False)
+            previous.cleanup()
+        preview_id = uuid4().hex
+        directory = TemporaryDirectory(prefix="caddforge-rbfe-preview-")
+        future = _dataset_workers.submit(
+            _publish_proposals, config, Path(directory.name)
+        )
+        _dataset_previews[(state_root, preview_id)] = directory, future
+    return {"preview_id": preview_id}
+
+
+def _open_proposal(report_path: Path, report: dict, topology: str) -> Network:
+    option = next(item for item in report["options"] if item["topology"] == topology)
+    path = (report_path.parent / option["artifact"]).resolve()
+    if path.parent != report_path.parent or file_sha256(path) != option["sha256"]:
+        raise ValueError("The topology bundle changed after publication")
+    return load_bundle(path)
+
+
+@router.get("/dataset-preview/{preview_id}")
+def dataset_preview(
+    preview_id: str, request: Request, topology: ValidationTopology | None = None
+) -> dict:
+    state_root = request.app.state.workbench.state_root
+    try:
+        with _dataset_lock:
+            preview = _dataset_previews.get((state_root, preview_id))
+            if preview is None:
+                raise HTTPException(
+                    404, "This preview expired. Generate the validation map again."
+                )
+            _, future = preview
+            if not future.done():
+                return {"status": "running"}
+            report_path = future.result()["topology_report"]
+            report = json.loads(report_path.read_text())
+            if topology is None:
+                return {"status": "ready", "report": report}
+            network = _open_proposal(report_path, report, topology)
+        return _payload(network)
+    except (ValueError, OSError, RuntimeError, KeyError, StopIteration) as error:
+        raise HTTPException(422, str(error) or "Topology unavailable") from error
+
+
 def _topology_report(job: Job, result: Result) -> tuple[Path, dict]:
     root = Path(job.run_directory).resolve()
     path = Path(result.paths["topology_report"]).resolve()
@@ -201,13 +285,7 @@ def open_proposals(payload: ProposalRequest, request: Request) -> dict:
         report_path, report = _topology_report(job, result)
         if payload.topology is None:
             return report
-        option = next(
-            item for item in report["options"] if item["topology"] == payload.topology
-        )
-        path = (report_path.parent / option["artifact"]).resolve()
-        if path.parent != report_path.parent or file_sha256(path) != option["sha256"]:
-            raise ValueError("The topology bundle changed after publication")
-        return _payload(load_bundle(path))
+        return _payload(_open_proposal(report_path, report, payload.topology))
     except (ValueError, OSError, RuntimeError, KeyError, StopIteration) as error:
         raise HTTPException(422, str(error) or "Topology unavailable") from error
 
@@ -354,6 +432,8 @@ def review(config: RbfeConfig) -> dict:
             f"{count} · {windows} windows · {production_ns:g} ns/window · {repeat} repeats/leg"
         )
     rows["Sampling tasks"] = 2 * repeat * len(network.selected_edges)
+    if network.validation and network.topology in TOPOLOGIES:
+        rows["Validation map topology"] = TOPOLOGIES[network.topology]
     ligands = {
         key
         for edge in network.selected_edges
@@ -456,8 +536,9 @@ def extend_draft(job: Job, result: Result) -> dict:
 
 def config_preparer(data: dict, **kwargs) -> dict:
     if data.get("validation_sdf"):
-        data["operation_mode"] = "plan"
-        return data
+        raise ValueError(
+            "In Network, generate a validation map, apply a topology, and save the network before submitting."
+        )
     # Old interactive comparison drafts can still carry planning flags.
     data["operation_mode"] = "run"
     data["compare_topologies"] = False

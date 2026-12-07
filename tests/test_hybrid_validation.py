@@ -288,6 +288,57 @@ def test_connections_use_strongest_links_across_existing_components(
     assert suggest_connections(Planner(network)) == ([alternate], 2)
 
 
+def test_workbench_plans_dataset_in_background_without_submitting(
+    tmp_path, monkeypatch
+):
+    from threading import Event
+
+    from cadd_fep.openfe_rbfe import gui
+    from caddforge.core.job_registry import list_jobs
+    from caddforge_gui.app import build_config, create_app
+    from fastapi.testclient import TestClient
+
+    release = Event()
+
+    def publish(config, directory):
+        assert config.operation_mode == "plan"
+        assert config.dataset_topology == "star"
+        assert release.wait(5)
+        path = directory / "topologies.json"
+        path.write_text('{"selected": null, "options": []}')
+        return {"topology_report": path}
+
+    monkeypatch.setattr(gui, "_publish_proposals", publish)
+    settings = build_config(runs_root=tmp_path, auth_mode="none")
+    endpoint = "/api/v1/ext/fep/rbfe/network/dataset-preview"
+    payload = {
+        "validation_sdf": "dataset.sdf",
+        "protein_pdb": "protein.pdb",
+        "validation": {"affinity_field": "Kd"},
+        "validation_topology": "star",
+    }
+    with TestClient(create_app(settings)) as client:
+        accepted = client.post(endpoint, json=payload)
+        assert accepted.status_code == 202
+        preview_id = accepted.json()["preview_id"]
+        path = f"{endpoint}/{preview_id}"
+        try:
+            assert client.get(path).json() == {"status": "running"}
+            assert client.post(endpoint, json=payload).status_code == 429
+        finally:
+            release.set()
+        _, future = gui._dataset_previews[(tmp_path / ".gui", preview_id)]
+        future.result(timeout=5)
+        assert client.get(path).json() == {
+            "status": "ready",
+            "report": {"selected": None, "options": []},
+        }
+        assert client.get(f"{endpoint}/expired").status_code == 404
+        assert list(list_jobs(registry_path=settings.registry_path)) == []
+        with pytest.raises(ValueError, match="save the network before submitting"):
+            gui.config_preparer(payload)
+
+
 @pytest.mark.skipif(
     installed_openfe_version() != "1.13.0", reason="Requires qualified OpenFE"
 )
