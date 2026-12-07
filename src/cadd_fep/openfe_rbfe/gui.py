@@ -8,12 +8,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from caddforge.core.filesystem import copy_verified
-from caddforge.core.job import Job
+from caddforge.core.execution import load_result_for_job
+from caddforge.core.filesystem import copy_verified, file_sha256
+from caddforge.core.job import Job, JobStatus
+from caddforge.core.job_registry import get_job
 from caddforge.core.result import Result
 from caddforge.gui import (
     GuiEditorSpec,
     GuiFieldGroup,
+    GuiInputChoiceSpec,
     GuiResultActionSpec,
     GuiResultView,
     GuiSettingsSpec,
@@ -23,6 +26,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from .bridge import suggest
+from .depictions import picture as _picture
 from .network import Edge, Ligand, Network, load_bundle, save_bundle
 from .planner import (
     REQUIRED_OPENFE_VERSION,
@@ -65,29 +69,6 @@ class SimilarityRequest(BaseModel):
     target: Ligand
 
 
-def _picture(node, mapping=()):
-    from rdkit import Chem
-    from rdkit.Chem import rdDepictor
-    from rdkit.Chem.Draw import rdMolDraw2D
-
-    mol = node.molecule()
-    if not mapping:
-        mol = Chem.RemoveHs(mol)
-    rdDepictor.Compute2DCoords(mol)
-    width, height = (600, 420) if mapping else (230, 153)
-    drawer = rdMolDraw2D.MolDraw2DSVG(width, height)
-    options = drawer.drawOptions()
-    options.clearBackground = False
-    if mapping:
-        options.addAtomIndices = True
-        options.fixedFontSize = 22
-        options.annotationFontScale = 0.85
-        options.setAnnotationColour((0.12, 0.18, 0.24))
-    drawer.DrawMolecule(mol, highlightAtoms=list(mapping))
-    drawer.FinishDrawing()
-    return drawer.GetDrawingText()
-
-
 def _payload(network: Network) -> dict:
     data = network.model_dump(mode="json")
     groups = components(network)
@@ -95,6 +76,10 @@ def _payload(network: Network) -> dict:
     for node, value in zip(network.nodes, data["nodes"]):
         value["svg"] = _picture(node)
         value["component"] = node_groups[node.ligand_id]
+    records = network.matching_results()
+    data["edge_results"] = [
+        record.model_dump(mode="json") for record in records.values()
+    ]
     for edge in data["edges"]:
         edge["scores"] = {"mapping": edge["score"]}
         edge["edge_kind"] = (
@@ -106,6 +91,8 @@ def _payload(network: Network) -> dict:
 @router.post("/plan")
 def plan(payload: DraftInputs) -> dict:
     try:
+        if payload.planning_mode not in ("automatic", "manual"):
+            raise ValueError("Use a planning job to compare generated topologies")
         return _payload(plan_network(payload, payload.draft))
     except (ValueError, OSError, RuntimeError, KeyError) as error:
         raise HTTPException(422, str(error)) from error
@@ -119,6 +106,47 @@ def open_saved(payload: DraftInputs) -> dict:
         return _payload(load_bundle(payload.network_bundle))
     except (ValueError, OSError, RuntimeError) as error:
         raise HTTPException(422, str(error)) from error
+
+
+class ProposalRequest(BaseModel):
+    job_id: str
+    topology: str | None = None
+
+
+def _topology_report(job: Job, result: Result) -> tuple[Path, dict]:
+    root = Path(job.run_directory).resolve()
+    path = Path(result.paths["topology_report"]).resolve()
+    if not path.is_relative_to(root) or path.stat().st_size > 64 * 1024:
+        raise ValueError("Invalid topology report artifact")
+    return path, json.loads(path.read_text())
+
+
+@router.post("/proposals")
+def open_proposals(payload: ProposalRequest, request: Request) -> dict:
+    try:
+        registry = request.app.state.workbench.config.registry_path
+        job = get_job(payload.job_id, registry_path=registry)
+        if (
+            job is None
+            or job.tool_name != "rbfe"
+            or job.status not in {JobStatus.COMPLETED, JobStatus.FAILED}
+        ):
+            raise ValueError("Select a published RBFE planning job")
+        result = load_result_for_job(job)
+        if result is None:
+            raise ValueError("Planning results are not committed")
+        report_path, report = _topology_report(job, result)
+        if payload.topology is None:
+            return report
+        option = next(
+            item for item in report["options"] if item["topology"] == payload.topology
+        )
+        path = (report_path.parent / option["artifact"]).resolve()
+        if path.parent != report_path.parent or file_sha256(path) != option["sha256"]:
+            raise ValueError("The topology bundle changed after publication")
+        return _payload(load_bundle(path))
+    except (ValueError, OSError, RuntimeError, KeyError, StopIteration) as error:
+        raise HTTPException(422, str(error) or "Topology unavailable") from error
 
 
 @router.post("/mappings")
@@ -202,6 +230,11 @@ def retain(config: RbfeConfig, job: Job) -> None:
 
 
 def review(config: RbfeConfig) -> dict:
+    if config.operation_mode == "plan":
+        return {
+            "rows": {"Operation": "Plan ligand networks", "Sampling tasks": 0},
+            "warnings": [],
+        }
     network = load_bundle(config.network_bundle)
     repeat = repeat_count(config.settings_overrides)
     counts = {"same": 0, "charge": 0}
@@ -249,13 +282,54 @@ def review(config: RbfeConfig) -> dict:
 
 def adapter(job: Job, result: Result | None) -> dict:
     payload = {"kind": "metrics"}
+    if result and "topology_report" in result.paths:
+        _, report = _topology_report(job, result)
+        payload["metrics"] = {
+            option[
+                "label"
+            ]: f"{option['ligands']} ligands · {option['transformations']} transformations"
+            if "artifact" in option
+            else "Unavailable"
+            for option in report["options"]
+        }
+        payload["warnings"] = [
+            f"{option['label']}: {warning}"
+            for option in report["options"]
+            for warning in option["warnings"]
+        ]
+        recommendation = next(
+            (
+                option["label"]
+                for option in report["options"]
+                if option["topology"] == report["recommended"]
+            ),
+            "Unavailable",
+        )
+        payload["metrics"]["Recommended topology"] = recommendation
+    if result:
+        bundle = result.paths.get("network_bundle") or result.paths.get(
+            "recommended_network_bundle"
+        )
+        if bundle:
+            payload["downloads"] = [
+                {
+                    "label": "Download network bundle"
+                    if "network_bundle" in result.paths
+                    else "Download recommended network",
+                    "path": str(bundle),
+                }
+            ]
+        else:
+            payload["disabled_actions"] = ["extend-hybrid-network"]
     if result and "view_index" in result.paths:
         payload["view_index"] = str(result.paths["view_index"])
     return payload
 
 
 def extend_draft(job: Job, result: Result) -> dict:
-    path = Path(result.paths["network_bundle"]).resolve()
+    path = Path(
+        result.paths.get("network_bundle") or result.paths["recommended_network_bundle"]
+    ).resolve()
     if not path.is_relative_to(Path(job.run_directory).resolve()):
         raise ValueError("Network bundle is outside the source job")
     config_path = Path(job.run_directory) / "config.json"
@@ -272,10 +346,20 @@ def extend_draft(job: Job, result: Result) -> dict:
             )
             if key in recorded
         }
+    if "topology_report" in result.paths:
+        return {
+            "network_bundle": str(path),
+            "proposal_job_id": job.id,
+            "operation_mode": "run",
+        }
     return {**scientific, "network_bundle": str(path), "reuse_source_job_ids": [job.id]}
 
 
 def config_preparer(data: dict, **kwargs) -> dict:
+    if data.get("validation_sdf") or data.get("compare_topologies"):
+        data["operation_mode"] = "plan"
+    if data.get("operation_mode") == "plan":
+        return data
     repeat_count(data.get("settings_overrides") or {})
     if data.get("network_bundle"):
         try:
@@ -321,9 +405,7 @@ def tool_spec() -> GuiToolSpec:
         "Free energy",
         "network",
         groups=(
-            GuiFieldGroup(
-                "Prepared structures", ("protein_pdb", "ligand_sdfs"), step="inputs"
-            ),
+            GuiFieldGroup("Prepared structures", ("protein_pdb",), step="inputs"),
             GuiFieldGroup(
                 "Cofactors and networks",
                 ("cofactor_sdfs", "input_networks"),
@@ -339,7 +421,26 @@ def tool_spec() -> GuiToolSpec:
                 "Reuse calculations", ("reuse_source_job_ids",), advanced=True
             ),
         ),
-        fixed_fields={"operation_mode": "run"},
+        input_choices=(
+            GuiInputChoiceSpec(
+                "ligand-source",
+                "Ligand input",
+                (
+                    GuiFieldGroup(
+                        "Prepared poses",
+                        ("ligand_sdfs",),
+                        step="inputs",
+                        description="Build from prepared poses or open a saved network in the Network step.",
+                    ),
+                    GuiFieldGroup(
+                        "Affinity dataset",
+                        ("validation_sdf", "validation", "reference", "star_hub"),
+                        step="inputs",
+                        description="Use one comparable assay and prepared poses in the receptor coordinate frame. An optional reference or star hub can be selected by SDF record number.",
+                    ),
+                ),
+            ),
+        ),
         editors=(
             GuiEditorSpec(
                 "network",
@@ -347,6 +448,9 @@ def tool_spec() -> GuiToolSpec:
                 "hybrid-network.js",
                 config_fields=(
                     "network_bundle",
+                    "operation_mode",
+                    "compare_topologies",
+                    "proposal_job_id",
                     "allow_charge_change",
                     "planning_mode",
                     "minimum_mapping_score",
@@ -370,7 +474,7 @@ def tool_spec() -> GuiToolSpec:
         result_actions=(
             GuiResultActionSpec(
                 "extend-hybrid-network",
-                "Extend network",
+                "Open network in setup",
                 "fep/rbfe",
                 extend_draft,
                 source_statuses=("COMPLETED", "FAILED"),

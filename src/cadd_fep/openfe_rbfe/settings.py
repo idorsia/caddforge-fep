@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from ..openfe_abfe.defaults import coerce_setting_value
 from ..openfe_abfe.settings_gui import _nullable, _unit, serial
+from .affinity import ValidationSettings
 from .planner import REQUIRED_OPENFE_VERSION, openfe_runtime
 
 COMMON = {
@@ -51,7 +52,17 @@ class RbfeConfig(BaseConfig):
     ligand_sdfs: list[Path] = Field(default_factory=list, title="Ligand poses (SDF)")
     cofactor_sdfs: list[Path] = Field(default_factory=list, title="Cofactors (SDF)")
     input_networks: list[Path] = Field(default_factory=list, title="Networks to merge")
-    planning_mode: Literal["automatic", "manual"] = "automatic"
+    planning_mode: Literal[
+        "automatic", "manual", "star", "spanning_tree", "redundant", "lomap"
+    ] = "automatic"
+    compare_topologies: bool = False
+    validation_sdf: Path | None = Field(None, title="Affinity dataset (SDF)")
+    validation: ValidationSettings | None = Field(None, title="Experimental affinity")
+    reference: str | None = Field(
+        None, title="Reference (record number, name, or ligand ID)"
+    )
+    star_hub: str | None = Field(None, title="Optional star hub override")
+    proposal_job_id: str | None = None
     manual_pairs: list[ManualPair] = Field(default_factory=list)
     allow_charge_change: bool | None = None
     minimum_mapping_score: float | None = Field(None, ge=0, le=1)
@@ -64,12 +75,32 @@ class RbfeConfig(BaseConfig):
 
     @model_validator(mode="after")
     def validate_inputs(self) -> RbfeConfig:
+        if self.validation_sdf is not None:
+            if (
+                self.operation_mode != "plan"
+                or not self.protein_pdb
+                or self.validation is None
+            ):
+                raise ValueError(
+                    "Dataset planning requires a prepared receptor and experimental affinity settings"
+                )
+            if (
+                self.network_bundle
+                or self.ligand_sdfs
+                or self.input_networks
+                or self.manual_pairs
+            ):
+                raise ValueError("Start a new plan for an affinity dataset")
+            if self.planning_mode == "manual":
+                raise ValueError(
+                    "Choose an automatic topology to plan an affinity dataset"
+                )
         if self.operation_mode == "run" and not self.network_bundle:
             raise ValueError("Save or supply a reviewed network bundle before running")
         if self.operation_mode == "plan" and not (
             self.network_bundle
             or self.input_networks
-            or (self.protein_pdb and self.ligand_sdfs)
+            or (self.protein_pdb and (self.ligand_sdfs or self.validation_sdf))
         ):
             raise ValueError("Supply prepared structures or an existing network")
         if self.distribution.enabled:
@@ -94,6 +125,9 @@ class RbfeConfig(BaseConfig):
             ],
             settings_overrides={"simulation_settings.production_length": "5 ns"},
             selected_ligands=["Ligand A"],
+            validation=ValidationSettings(affinity_field="Affinity").model_dump(
+                mode="json"
+            ),
         )
         return example
 

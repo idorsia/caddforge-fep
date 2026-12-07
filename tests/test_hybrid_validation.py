@@ -1,0 +1,170 @@
+"""Regression coverage for dataset design and the exported RBFE comparison."""
+
+from __future__ import annotations
+
+import gzip
+import json
+from itertools import pairwise
+
+import networkx as nx
+import pytest
+from cadd_fep.openfe_rbfe.affinity import Affinity, ValidationSettings, read_dataset
+from cadd_fep.openfe_rbfe.analysis import aggregate
+from cadd_fep.openfe_rbfe.network import (
+    Edge,
+    Network,
+    edge_id,
+    ligand_from_mol,
+    load_bundle,
+    save_bundle,
+)
+from cadd_fep.openfe_rbfe.planner import Planner, installed_openfe_version
+from cadd_fep.openfe_rbfe.proposals import bounded_edges, native_edges, select_subset
+from rdkit import Chem
+from rdkit.Chem import AllChem
+
+
+@pytest.fixture
+def series():
+    nodes = []
+    for i, smiles in enumerate(
+        ["Cc1ccccc1", "CCc1ccccc1", "COc1ccccc1", "Oc1ccccc1"], 1
+    ):
+        molecule = Chem.AddHs(Chem.MolFromSmiles(smiles))
+        assert AllChem.EmbedMolecule(molecule, randomSeed=42) == 0
+        nodes.append(ligand_from_mol(molecule, f"Ligand {i}", "poses.sdf", i))
+    return nodes
+
+
+def test_read_compressed_dataset_preserves_exact_records(tmp_path, series):
+    path = tmp_path / "source.sdf"
+    with Chem.SDWriter(str(path)) as writer:
+        for node, value in zip(series, ["10", "<3", "NaN", ""]):
+            mol = node.molecule()
+            mol.SetProp("activity", value)
+            writer.write(mol)
+    compressed = path.with_suffix(".sdf.gz")
+    compressed.write_bytes(gzip.compress(path.read_bytes()))
+    config = ValidationSettings(affinity_field="activity")
+    nodes, report = read_dataset(compressed, config)
+    assert nodes[0].affinity.dg == pytest.approx(-10.914, abs=0.003)
+    assert [row["status"] for row in report] == [
+        "Eligible",
+        "Censored affinity",
+        "Invalid affinity",
+        "Missing affinity",
+    ]
+    assert [node.source_record_index for node in nodes] == [1, 2, 3, 4]
+    log_config = ValidationSettings(
+        affinity_field="pKi", measurement="pKi", unit="unitless"
+    )
+    assert log_config.energy("8") == pytest.approx(config.energy("10"))
+
+
+def test_coverage_uses_a_connector_and_respects_budget():
+    graph = nx.Graph()
+    graph.add_weighted_edges_from(
+        [("ref", "bridge", 0.81), ("bridge", "weak", 0.69), ("ref", "strong", 0.99)],
+        weight="score",
+    )
+    bins = {"ref": 0, "strong": 0, "weak": 4}
+    values = {"ref": -11.0, "strong": -12.0, "weak": -4.0}
+    selected, _ = select_subset(graph, ["ref"], bins, values, 3)
+    assert selected == {"ref", "bridge", "weak"}
+    star, _ = select_subset(graph, ["ref"], bins, values, 3, star=True)
+    assert star == {"ref", "strong", "bridge"}
+
+
+def ring_edges(a, b, score=0.95):
+    indices = {}
+    source = [atom.GetIdx() for atom in a.molecule().GetAtoms() if atom.IsInRing()]
+    target = [atom.GetIdx() for atom in b.molecule().GetAtoms() if atom.IsInRing()]
+    indices.update(zip(source, target))
+    return Edge(
+        edge_id=edge_id(a.ligand_id, b.ligand_id, indices),
+        source_id=a.ligand_id,
+        target_id=b.ligand_id,
+        atom_map=indices,
+        score=score,
+    )
+
+
+def test_redundancy_adds_only_short_closures(series):
+    graph = nx.Graph()
+    backbone = [ring_edges(a, b) for a, b in pairwise(series)]
+    for edge in [
+        *backbone,
+        ring_edges(series[0], series[2]),
+        ring_edges(series[0], series[3]),
+    ]:
+        graph.add_edge(edge.source_id, edge.target_id, edge=edge, score=edge.score)
+    edges, covered = bounded_edges(graph, backbone, budget=4, cycle_limit=3)
+    assert len(edges) == 4
+    assert covered == {n.ligand_id for n in series[:3]}
+
+
+@pytest.mark.skipif(
+    installed_openfe_version() != "1.13.0", reason="Requires qualified OpenFE"
+)
+@pytest.mark.parametrize("mode", ["star", "spanning_tree", "redundant", "lomap"])
+def test_native_topology_accepts_cached_mappings(series, mode):
+    from itertools import combinations
+
+    base = Network(receptor_pdb="ATOM", nodes=series, minimum_score=0)
+    graph = nx.Graph()
+    for a, b in combinations(series, 2):
+        edge = ring_edges(a, b)
+        graph.add_edge(edge.source_id, edge.target_id, edge=edge, score=edge.score)
+    result = native_edges(Planner(base), graph, mode, series[0].ligand_id)
+    assert nx.is_connected(nx.Graph((e.source_id, e.target_id) for e in result))
+    assert len(result) == 3 if mode in {"star", "spanning_tree"} else len(result) >= 4
+
+
+@pytest.mark.parametrize("manual_reference", [None, -9.1])
+def test_comparison_and_result_bundle_preserve_direction_and_context(
+    tmp_path, series, manual_reference
+):
+    first, second = series[:2]
+    first.affinity = Affinity(raw="1", dg=-9.0)
+    second.affinity = Affinity(raw="5", dg=-8.0)
+    edge = ring_edges(first, second)
+    network = Network(
+        receptor_pdb="ATOM",
+        nodes=[first, second],
+        edges=[edge],
+        validation=ValidationSettings(affinity_field="Kd"),
+        reference_id=first.ligand_id,
+        reference_dg=manual_reference,
+    )
+    records = {}
+    for leg, values in [("complex", [3.8, 4.2]), ("solvent", [2.5, 2.7])]:
+        for repeat, value in enumerate(values, 1):
+            records[f"{edge.edge_id}-{leg}-{repeat}"] = {
+                "estimate": value,
+                "mbar_error": 0.1,
+                "native_repeat_id": f"{leg}-{repeat}",
+                "convergence": [[0.5, value, value, 0.1, 0.1]],
+            }
+    paths, completed = aggregate(network, 2, records, tmp_path, source_job_id="source")
+    assert completed
+    bundle = load_bundle(paths["network_bundle"])
+    assert bundle.version == 2
+    record = bundle.matching_results()[edge.edge_id]
+    assert record.ddg == pytest.approx(1.4)
+    assert record.source_job_id == "source"
+    comparison = json.loads((tmp_path / "comparison-1-ddg.json").read_text())
+    assert comparison["metrics"]["Ligands scored"] == 1
+    assert comparison["metrics"]["MAE (kcal/mol)"] == pytest.approx(0.4)
+    anchored = json.loads((tmp_path / "comparison-1-dg.json").read_text())
+    calibration = next(
+        point for point in anchored["comparison"]["points"] if point["reference"]
+    )
+    assert calibration["x"] == -9.0
+    assert calibration["y"] == (
+        manual_reference if manual_reference is not None else -9.0
+    )
+    assert anchored["metrics"]["Ligands scored"] == 1
+    bundle.receptor_pdb += "\nREMARK changed"
+    assert not bundle.matching_results()
+    save_bundle(bundle, paths["network_bundle"])
+    assert not load_bundle(paths["network_bundle"]).edge_results

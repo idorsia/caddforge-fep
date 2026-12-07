@@ -516,6 +516,7 @@ const buildCanvasEditor = (options = {}) => {
   scene.style.transformOrigin = "0 0";
 
   const edgeLayer = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const arrowId = "rbfe-arrow-" + Math.random().toString(36).slice(2);
   edgeLayer.setAttribute("viewBox", "0 0 4800 3600");
   edgeLayer.setAttribute("width", "4800");
   edgeLayer.setAttribute("height", "3600");
@@ -1015,6 +1016,20 @@ const buildCanvasEditor = (options = {}) => {
     const visibleNodes = state.network.nodes.filter(node => !options.filter || options.filter(node));
     const visibleIds = new Set(visibleNodes.map(node => node.ligand_id));
 
+    if (options.directed) {
+      const marker = document.createElementNS(edgeLayer.namespaceURI, "marker");
+      for (const [name,value] of Object.entries({id:arrowId, viewBox:"0 0 10 10", refX:10, refY:5, markerWidth:4, markerHeight:4, orient:"auto"})) {
+        marker.setAttribute(name,value);
+      }
+      const tip = document.createElementNS(edgeLayer.namespaceURI, "path");
+      tip.setAttribute("d","M0 0L10 5 0 10Z");
+      tip.setAttribute("fill","context-stroke");
+      marker.append(tip);
+      const defs = document.createElementNS(edgeLayer.namespaceURI, "defs");
+      defs.append(marker);
+      edgeLayer.append(defs);
+    }
+    const historical = new Map((state.network.edge_results || []).map(item => [item.edge_id, item]));
     state.network.edges.filter(edge => visibleIds.has(edge.source_id) && visibleIds.has(edge.target_id)).forEach((edge) => {
       const center = edgeCenter(edge, nodesById);
       if (!center) return;
@@ -1032,6 +1047,7 @@ const buildCanvasEditor = (options = {}) => {
       line.setAttribute("stroke", selectedEdge ? "#0f766e" : (newExtensionEdge ? "#2563eb" : "#94a3b8"));
       line.setAttribute("stroke-width", edge.edge_id === state.selectedEdgeId ? "5" : "3");
       line.setAttribute("stroke-linecap", "round");
+      if (options.directed) line.setAttribute("marker-end", `url(#${arrowId})`);
       line.style.cursor = "pointer";
       if (workbench) {
         group.classList.add("rbfe-link");
@@ -1050,8 +1066,10 @@ const buildCanvasEditor = (options = {}) => {
       text.setAttribute("fill", selectedEdge ? "#0f766e" : (newExtensionEdge ? "#1d4ed8" : "#334155"));
       text.style.cursor = "pointer";
       const score = edge.score ?? edge.scores?.similarity;
-      text.textContent = workbench && Number.isFinite(score) ? score.toFixed(2) : label;
-      if (!workbench || selectedEdge) group.appendChild(text);
+      const recorded = historical.get(edge.edge_id);
+      text.textContent = recorded?.ddg != null ? `${recorded.ddg.toFixed(2)} kcal/mol`
+        : workbench && Number.isFinite(score) ? score.toFixed(2) : label;
+      if (!workbench || selectedEdge || recorded?.ddg != null) group.appendChild(text);
 
       const onSelect = (event) => {
         event.stopPropagation();
@@ -1132,6 +1150,10 @@ const buildCanvasEditor = (options = {}) => {
         heading.className = "rbfe-ligand-heading";
         const title = textNode("strong", node.display_name || node.ligand_id);
         title.title = title.textContent;
+        if (state.network.reference_id === node.ligand_id) {
+          title.textContent += " · Ref";
+          card.classList.add("rbfe-reference-card");
+        }
         heading.append(title);
         if (Number.isFinite(node.formal_charge)) {
           const charge = textNode("span", node.formal_charge > 0 ? "+" + node.formal_charge : String(node.formal_charge));
@@ -1469,6 +1491,13 @@ const buildCanvasEditor = (options = {}) => {
     root,
     setNetwork,
     getNetwork,
+    clearNetwork() {
+      history = []; future = []; signature = "";
+      state.network = null;
+      state.selectedNodeIds = [];
+      state.selectedEdgeId = null;
+      render();
+    },
     refresh() { render(); if (state.fitted) fitNetwork(); },
     updateNetwork(next) {
       state.network = next;

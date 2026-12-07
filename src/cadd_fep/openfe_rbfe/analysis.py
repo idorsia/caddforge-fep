@@ -10,15 +10,17 @@ from pathlib import Path
 
 from caddforge.core.filesystem import atomic_write_json
 
-from .network import Network
+from .depictions import picture
+from .network import EdgeResult, Network, save_bundle
 from .planner import components, morgan_fingerprints
+from .ranking import comparisons, fit_component
 
 
 def table(path: Path, fields: list[str], rows: list[dict]) -> Path:
     with path.open("w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields)
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows({key: row.get(key) for key in fields} for row in rows)
     return path
 
 
@@ -105,6 +107,7 @@ def diagnostic_view(directory: Path, group: str, record: dict) -> str:
                 "csv": output.name,
                 "rows": len(values),
                 "columns": len(values[0]),
+                "adjacent_states": key in {"overlap", "exchange"},
             }
         )
     series = []
@@ -141,6 +144,7 @@ def diagnostic_view(directory: Path, group: str, record: dict) -> str:
             series.append(
                 {
                     "id": direction.lower(),
+                    "overlay": "Forward and reverse convergence",
                     "label": f"{direction} · MBAR analytical error",
                     "csv": p.name,
                     "x_label": "Fraction of production samples",
@@ -194,7 +198,12 @@ def diagnostic_view(directory: Path, group: str, record: dict) -> str:
 
 
 def aggregate(
-    network: Network, repeats: int, records: dict, out: Path
+    network: Network,
+    repeats: int,
+    records: dict,
+    out: Path,
+    *,
+    source_job_id: str | None = None,
 ) -> tuple[dict, bool]:
     import networkx as nx
     from rdkit.DataStructs import TanimotoSimilarity
@@ -305,47 +314,29 @@ def aggregate(
                     "quality": "Review" if warning else "No flag",
                 }
             )
-        fit = [
-            (e, row)
-            for e, row, _ in edges
-            if row["edge_spread"] and row["edge_spread"] > 0
-        ]
-        weighted = nx.Graph()
-        weighted.add_nodes_from(group)
-        weighted.add_edges_from((e.source_id, e.target_id) for e, _ in fit)
-        if nx.is_connected(weighted):
-            from cinnabar import FEMap
-            from openff.units import unit
-
-            model = FEMap()
-            for edge, row in fit:
-                model.add_relative_calculation(
-                    edge.source_id,
-                    edge.target_id,
-                    row["ddg"] * unit.kilocalorie_per_mole,
-                    row["edge_spread"] * unit.kilocalorie_per_mole,
-                )
-            model.generate_absolute_values()
-            frame = model.get_absolute_dataframe()
-            for entry in frame.to_dict(orient="records"):
-                ranks.append(
-                    {
-                        "component": index,
-                        "ligand": names[entry["label"]],
-                        "ligand_id": entry["label"],
-                        "relative_dg": entry["DG (kcal/mol)"],
-                        "fit_uncertainty": entry["uncertainty (kcal/mol)"],
-                    }
-                )
+        ranks.extend(
+            fit_component(network, group, [(e, row) for e, row, _ in edges], index)
+        )
     used = {node for edge in selected for node in (edge.source_id, edge.target_id)}
     fps = morgan_fingerprints(node for node in network.nodes if node.ligand_id in used)
+    asset_dir = out / "ligands"
+    asset_dir.mkdir(exist_ok=True)
+    for node in network.nodes:
+        (asset_dir / f"{node.ligand_id}.png").write_bytes(picture(node, png=True))
+    references = {row["reference_id"] for row in ranks}
     network_payload = {
+        "directed": True,
+        "edge_uncertainty": "Between-repeat spread",
         "nodes": [
             {
                 "id": n.ligand_id,
                 "label": n.display_name,
                 "smiles": n.canonical_smiles,
                 "charge": n.formal_charge,
+                "depiction_path": f"ligands/{n.ligand_id}.png",
+                "experimental_dg": n.affinity.dg if n.affinity else None,
+                "reference": n.ligand_id in references
+                or n.ligand_id == network.reference_id,
             }
             for n in network.nodes
         ],
@@ -368,6 +359,7 @@ def aggregate(
                 if row["ddg"] is not None
                 else None,
                 "result_status": row["status"],
+                "uncertainty": row["edge_spread"],
                 "quality": status,
                 "diagnostic_group": next(
                     (
@@ -413,9 +405,25 @@ def aggregate(
         ),
         (
             "ligand_ranking",
-            ["component", "ligand", "ligand_id", "relative_dg", "fit_uncertainty"],
+            [
+                "component",
+                "ligand",
+                "ligand_id",
+                "reference",
+                "reference_id",
+                "delta_delta_g_to_reference",
+                "anchored_dg",
+                "fit_uncertainty",
+                "fit_method",
+                "relative_dg",
+            ],
             ranks,
-            {"relative_dg", "fit_uncertainty"},
+            {
+                "relative_dg",
+                "delta_delta_g_to_reference",
+                "anchored_dg",
+                "fit_uncertainty",
+            },
         ),
         (
             "cycles",
@@ -452,6 +460,30 @@ def aggregate(
                 "label": name.replace("_", " ").capitalize(),
                 "manifest": manifest.name,
             },
+        )
+    if network.validation:
+        comparison_views, outputs["affinity_comparison"] = comparisons(
+            network, ranks, out
+        )
+        views[2:2] = comparison_views
+    if source_job_id:
+        contexts = network.edge_contexts(selected)
+        current = {
+            edge.edge_id: EdgeResult(
+                edge_id=edge.edge_id,
+                context_key=contexts[edge.edge_id],
+                source_job_id=source_job_id,
+                ddg=row["ddg"],
+                spread=row["edge_spread"],
+                status=row["status"],
+            )
+            for edge, (row, _) in zip(selected, rows)
+        }
+        history = {**network.matching_results(), **current}
+        outputs["network_bundle"] = out / "rbfe-results-network.zip"
+        save_bundle(
+            network.model_copy(update={"edge_results": list(history.values())}),
+            outputs["network_bundle"],
         )
     outputs["view_index"] = table(
         out / "views.csv", ["view_id", "group_id", "label", "manifest"], views

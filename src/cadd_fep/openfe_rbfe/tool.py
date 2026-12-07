@@ -13,6 +13,12 @@ class RbfeTool(ToolPlugin):
     workflow_cls = RbfeWorkflow
     resume_spec = RESUME
     input_ports = (
+        InputPort(
+            "affinity_dataset",
+            ArtifactKind.MOLECULE_COLLECTION,
+            "validation_sdf",
+            required=False,
+        ),
         InputPort("network", ArtifactKind.FILE, "network_bundle", required=False),
         InputPort(
             "receptor", ArtifactKind.PROTEIN_STRUCTURE, "protein_pdb", required=False
@@ -31,7 +37,25 @@ class RbfeTool(ToolPlugin):
         ),
     )
     output_ports = (
-        OutputPort("network", ArtifactKind.FILE, "network_bundle"),
+        OutputPort("network", ArtifactKind.FILE, "network_bundle", required=False),
+        OutputPort(
+            "recommended_network",
+            ArtifactKind.FILE,
+            "recommended_network_bundle",
+            required=False,
+        ),
+        OutputPort(
+            "topology_report", ArtifactKind.FILE, "topology_report", required=False
+        ),
+        OutputPort(
+            "affinity_records", ArtifactKind.FILE, "affinity_records", required=False
+        ),
+        OutputPort(
+            "affinity_comparison",
+            ArtifactKind.FILE,
+            "affinity_comparison",
+            required=False,
+        ),
         OutputPort(
             "transformations",
             ArtifactKind.FILE,

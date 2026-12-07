@@ -13,6 +13,8 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from caddforge.core.compression import smart_open
 from pydantic import BaseModel, Field, FiniteFloat, model_validator
 
+from .affinity import Affinity, ValidationSettings
+
 MAX_NETWORK_BYTES = 64 * 1024 * 1024
 MAX_LIGANDS = 500
 MAX_EDGES = 2000
@@ -40,6 +42,7 @@ class Ligand(BaseModel):
     source_record_index: int = Field(ge=1)
     source_kind: Literal["sdf", "graphml", "septop", "generated"] = "sdf"
     partial_charges: list[float] | None = None
+    affinity: Affinity | None = None
     layout_x: FiniteFloat | None = None
     layout_y: FiniteFloat | None = None
 
@@ -167,8 +170,17 @@ def edge_id(source: str, target: str, mapping: dict[int, int]) -> str:
     return "edge-" + fingerprint([source, target, sorted(mapping.items())])[:24]
 
 
+class EdgeResult(BaseModel):
+    edge_id: str
+    context_key: str
+    source_job_id: str
+    status: Literal["Complete", "Incomplete"]
+    ddg: FiniteFloat | None = None
+    spread: FiniteFloat | None = Field(None, ge=0)
+
+
 class Network(BaseModel):
-    version: Literal[1] = 1
+    version: Literal[1, 2] = 1
     protocol: Literal["openfe-relative-hybrid-topology"] = (
         "openfe-relative-hybrid-topology"
     )
@@ -179,6 +191,41 @@ class Network(BaseModel):
     allow_charge_change: bool = False
     minimum_score: float = Field(0.4, ge=0, le=1)
     selected_edge_ids: list[str] | None = None
+    reference_id: str | None = None
+    reference_dg: FiniteFloat | None = None
+    validation: ValidationSettings | None = None
+    topology: str | None = None
+    edge_results: list[EdgeResult] = Field(
+        default_factory=list, max_length=2 * MAX_EDGES
+    )
+
+    def edge_context(self, edge: Edge) -> str:
+        return self.edge_contexts([edge])[edge.edge_id]
+
+    def edge_contexts(self, edges: list[Edge]) -> dict[str, str]:
+        nodes = {node.ligand_id: node for node in self.nodes}
+        receptor = self.receptor_key
+        return {
+            edge.edge_id: fingerprint(
+                [
+                    receptor,
+                    edge.edge_id,
+                    nodes[edge.source_id].partial_charges,
+                    nodes[edge.target_id].partial_charges,
+                ]
+            )
+            for edge in edges
+        }
+
+    def matching_results(self) -> dict[str, EdgeResult]:
+        if not self.edge_results:
+            return {}
+        contexts = self.edge_contexts(self.edges)
+        return {
+            record.edge_id: record
+            for record in self.edge_results
+            if contexts.get(record.edge_id) == record.context_key
+        }
 
     @property
     def receptor_key(self) -> str:
@@ -225,11 +272,25 @@ class Network(BaseModel):
             or not set(self.selected_edge_ids) <= {edge.edge_id for edge in self.edges}
         ):
             raise ValueError("Invalid selected edge identities")
+        if self.reference_id is not None and self.reference_id not in nodes:
+            raise ValueError("Reference compound must belong to the network")
+        if self.reference_dg is not None and self.reference_id is None:
+            raise ValueError("Select a reference compound before supplying its ΔG")
         return self
 
 
 def save_bundle(network: Network, path: Path) -> None:
-    data = network.model_dump_json().encode()
+    results = list(network.matching_results().values())
+    version = (
+        2
+        if (results or network.reference_id or network.validation or network.topology)
+        else network.version
+    )
+    data = (
+        network.model_copy(update={"version": version, "edge_results": results})
+        .model_dump_json()
+        .encode()
+    )
     if len(data) > MAX_NETWORK_BYTES:
         raise ValueError("Network exceeds the bundle size limit")
     path.parent.mkdir(parents=True, exist_ok=True)
