@@ -397,16 +397,27 @@ export function mount(host, initial) {
     }
     if (!topologyReport) {
       const planning = context.config.compare_topologies;
-      button(planning ? 'Return to network setup' : 'Compare topologies', () => {
-        if (!planning && dirty) {
+      const reviewTopologyPlan = () => {
+        if (dirty) {
           status.textContent = 'Save your edits before planning alternative topologies.';
+          save.focus();
           return;
         }
-        context.onChange({compare_topologies: !planning, operation_mode: planning ? 'run' : 'plan'});
-        status.textContent = planning ? 'Continue setting up the calculation.' : 'Continue to Review to submit a planning job. It compares all four layouts using the selected or saved ligands.';
-      }, compare);
+        const patch = {compare_topologies: true, operation_mode: 'plan'};
+        if (context.reviewDraft) {
+          context.reviewDraft(patch);
+        } else {
+          context.onChange(patch);
+          status.textContent = 'Topology comparison is ready. Select Review, then submit the planning job.';
+        }
+      };
+      button(planning ? 'Review topology plan' : 'Compare topologies', reviewTopologyPlan, compare);
       if (planning) {
-        text(compare, 'Planning only · four candidate topologies · no sampling');
+        button('Return to calculation setup', () => {
+          context.onChange({compare_topologies: false, operation_mode: 'run'});
+          status.textContent = 'Continue setting up the calculation.';
+        }, compare);
+        text(compare, 'Planning only · four candidate topologies');
         fieldControls(compare);
       }
       return;
