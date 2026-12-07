@@ -260,6 +260,34 @@ def test_comparison_keeps_groups_and_reviewed_bridges(series, monkeypatch):
     )
 
 
+def test_connections_use_strongest_links_across_existing_components(
+    series, monkeypatch
+):
+    from cadd_fep.openfe_rbfe.proposals import suggest_connections
+
+    first, second, third, fourth = series
+    present = ring_edges(first, second, 0.35).model_copy(update={"weak_accepted": True})
+    weak = ring_edges(second, third, 0.33)
+    strong = ring_edges(third, fourth, 0.78)
+    alternate = ring_edges(first, fourth, 0.27)
+    network = Network(receptor_pdb="ATOM", nodes=series, edges=[present])
+    candidates = {edge.pair: edge for edge in (weak, strong, alternate)}
+    seen = set()
+
+    def propose(self, source, target):
+        pair = frozenset((source, target))
+        seen.add(pair)
+        return [candidates[pair]] if pair in candidates else []
+
+    monkeypatch.setattr(Planner, "propose", propose)
+    assert suggest_connections(Planner(network)) == ([strong, weak], 1)
+    assert present.pair not in seen
+    assert network.edges == [present]
+    assert not weak.weak_accepted
+    del candidates[strong.pair], candidates[weak.pair]
+    assert suggest_connections(Planner(network)) == ([alternate], 2)
+
+
 @pytest.mark.skipif(
     installed_openfe_version() != "1.13.0", reason="Requires qualified OpenFE"
 )

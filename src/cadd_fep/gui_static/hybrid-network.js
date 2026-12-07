@@ -11,6 +11,7 @@ export function mount(host, initial) {
   let groups = [], reviewSelection = null;
   let topologyReport = null, previewMode = null, previewCanvas = null;
   let comparisonHub = '', publishedComparison = false, comparisonBasis = '';
+  let connectionSuggestions = null, connectionsBasis = '', reviewingWeak = false;
   const previews = new Map();
   const similarities = new Map();
   const storageKey = `caddforge:hybrid-rbfe:${window.__BASE_PATH__ || ''}:${initial.draftId}`;
@@ -20,6 +21,9 @@ export function mount(host, initial) {
   toolbar.className = 'network-editor-toolbar';
   const compare = document.createElement('section');
   compare.className = 'rbfe-proposals';
+  const connections = document.createElement('section');
+  connections.className = 'rbfe-connections';
+  connections.setAttribute('aria-label', 'Network connections');
   const status = document.createElement('div');
   status.setAttribute('role', 'status');
   const inspector = document.createElement('aside');
@@ -258,6 +262,7 @@ export function mount(host, initial) {
     }
     if (groups.length > 1) {
       const section = document.createElement('fieldset');
+      section.className = 'rbfe-component-controls';
       text(section, 'Components to run', 'legend');
       groups.forEach((group, index) => {
         const label = document.createElement('label');
@@ -272,7 +277,7 @@ export function mount(host, initial) {
           setDirty(true);
         };
         label.append(checkbox, ` Component ${index + 1} · ${group.length === 1 ? 'isolated ligand' : `${group.length} ligands`}`);
-        section.append(label, document.createElement('br'));
+        section.append(label);
       });
       inspector.append(section);
     }
@@ -296,6 +301,8 @@ export function mount(host, initial) {
     )];
     choices = [];
     routes = [];
+    connectionSuggestions = null;
+    reviewingWeak = false;
     editor.setNetwork(payload);
     loading = false;
     setDirty(changed);
@@ -335,8 +342,12 @@ export function mount(host, initial) {
         reviewSelection?.includes(edge.source_id) && reviewSelection?.includes(edge.target_id)).map(edge => edge.edge_id);
       if (!network.selected_edge_ids.length) throw new Error('Select at least one connected component to run.');
     } else network.selected_edge_ids = null;
-    const unreviewed = network.edges.filter(edge => edge.score < network.minimum_score && !edge.weak_accepted).length;
-    if (unreviewed) throw new Error(`Review the ${unreviewed} dashed mappings before saving. Select an edge to inspect or accept it.`);
+    if (pendingWeak(network).length) {
+      reviewingWeak = true;
+      renderConnections();
+      focusConnectionReview();
+      throw new Error('Accept the listed weak mappings or remove them from the network before saving.');
+    }
     const result = await request('save', network);
     context.onChange({network_bundle: result.path, protein_pdb: null, ligand_sdfs: [],
                       input_networks: [], cofactor_sdfs: [], operation_mode: 'run', compare_topologies: false});
@@ -398,6 +409,115 @@ export function mount(host, initial) {
       network.reference_dg, network.minimum_score, network.allow_charge_change]);
   }
 
+  const pendingWeak = network => network.edges.filter(edge => edge.score < network.minimum_score && !edge.weak_accepted);
+  const focusConnectionReview = (section = 'weak') => requestAnimationFrame(() =>
+    connections.querySelector(`[data-review="${section}"] h4`)?.focus());
+
+  function renderConnections() {
+    connections.replaceChildren();
+    const network = editor.getNetwork();
+    if (!network || context.config.validation_sdf || previews.has(previewMode)) return;
+    if (connectionSuggestions && connectionsBasis !== comparisonKey(network)) connectionSuggestions = null;
+    const pending = pendingWeak(network);
+    if (groups.length < 2 && !pending.length) return;
+
+    const bar = document.createElement('div');
+    bar.className = 'rbfe-connection-bar';
+    connections.append(bar);
+    const actions = document.createElement('div');
+    actions.className = 'network-editor-toolbar';
+    const messages = [];
+    if (groups.length > 1) messages.push(`${groups.length} disconnected components`);
+    if (pending.length) messages.push(`${pending.length} weak ${pending.length === 1 ? 'mapping needs' : 'mappings need'} review`);
+    text(bar, messages.join(' · '), 'strong');
+    bar.append(actions);
+    if (groups.length > 1) {
+      button(connectionSuggestions ? 'Hide suggestions' : 'Find connections', () => {
+        if (connectionSuggestions) {
+          connectionSuggestions = null;
+          renderConnections();
+          connections.querySelector('button')?.focus();
+          return;
+        }
+        void work('Searching for mappings between components…', async () => {
+          connectionSuggestions = await request('connections', network);
+          connectionsBasis = comparisonKey(network);
+          renderConnections();
+          focusConnectionReview('suggested');
+          status.textContent = 'Connection search complete.';
+        });
+      }, actions);
+    }
+    if (pending.length) {
+      button(reviewingWeak ? 'Hide weak mappings' : 'Review weak mappings', () => {
+        reviewingWeak = !reviewingWeak;
+        renderConnections();
+        if (reviewingWeak) focusConnectionReview();
+        else actions.lastElementChild?.focus();
+      }, actions);
+    }
+
+    const names = new Map(network.nodes.map(node => [node.ligand_id, node.display_name]));
+    function review(section, title, message, items) {
+      const panel = document.createElement('div');
+      panel.className = 'rbfe-connection-review';
+      panel.dataset.review = section;
+      connections.append(panel);
+      text(panel, title, 'h4').tabIndex = -1;
+      text(panel, message);
+      if (!items.length) return panel;
+      const list = document.createElement('ul');
+      panel.append(list);
+      for (const {edge, first, second} of items) {
+        const row = document.createElement('li');
+        list.append(row);
+        const source = names.get(edge.source_id), target = names.get(edge.target_id);
+        text(row, `${source} → ${target}`, 'strong');
+        const weak = edge.score < network.minimum_score;
+        const score = text(row, `Score ${edge.score.toFixed(3)}${weak ? ' · Below cutoff' : ''}`, 'span');
+        if (weak) score.className = 'rbfe-weak-score';
+        if (first && second) {
+          button('View atom mapping', () => mappingViewer.open(edge, first, second, source, target), row);
+        }
+      }
+      return panel;
+    }
+
+    if (connectionSuggestions) {
+      const {choices: links, remaining_components: remaining} = connectionSuggestions;
+      const weak = links.filter(({edge}) => edge.score < network.minimum_score).length;
+      const message = !links.length
+        ? 'No compatible mappings were found between these components.'
+        : remaining === 1 ? 'These connections join every component.' : `These connections leave ${remaining} components.`;
+      const approval = weak ? ` Adding them approves ${weak} below the cutoff of ${network.minimum_score}.` : '';
+      const panel = review('suggested', 'Suggested connections', message + approval, links);
+      if (links.length) {
+        button(`Add ${links.length} ${links.length === 1 ? 'connection' : 'connections'}`, () => {
+          const edges = links.map(({edge}) => ({...edge, weak_accepted: edge.score < network.minimum_score}));
+          connectionSuggestions = null;
+          editor.updateNetwork({...network, edges: [...network.edges, ...edges]});
+          status.textContent = remaining === 1
+            ? 'Connections added. Save the network to keep them.'
+            : `Connections added. Select the components to run before saving.`;
+          save.focus();
+        }, panel, true);
+      }
+    }
+    if (pending.length && reviewingWeak) {
+      const panel = review('weak', 'Weak mappings in this network', `These scores are below the cutoff of ${network.minimum_score}.`,
+        pending.map(edge => ({edge})));
+      button(`Accept ${pending.length} weak ${pending.length === 1 ? 'mapping' : 'mappings'}`, () => {
+        const ids = new Set(pending.map(edge => edge.edge_id));
+        reviewingWeak = false;
+        editor.updateNetwork({
+          ...network, edges: network.edges.map(edge => ids.has(edge.edge_id) ? {...edge, weak_accepted: true} : edge),
+        });
+        status.textContent = 'Weak mappings accepted. Save the network to keep them.';
+        save.focus();
+      }, panel, true);
+    }
+  }
+
   async function compareInEditor(includeWeakerLinks = false) {
     const network = editor.getNetwork();
     const result = await request('compare', {network, star_hub: comparisonHub || null, include_weaker_links: includeWeakerLinks});
@@ -420,6 +540,7 @@ export function mount(host, initial) {
 
   function renderCompare() {
     compare.replaceChildren();
+    renderConnections();
     const dataset = Boolean(context.config.validation_sdf);
     build.hidden = open.hidden = dataset;
     fields.hidden = dataset;
@@ -489,7 +610,7 @@ export function mount(host, initial) {
       const connected = groupsAtCutoff.filter(group => group.length > 1);
       const isolated = groupsAtCutoff.filter(group => group.length === 1).flat();
       if (topologyReport.previewing_weaker_mappings) {
-        text(explanation, `Preview includes mappings down to ${topologyReport.connecting_score.toFixed(3)}. Dashed edges below ${cutoff} require individual review.`);
+        text(explanation, `Preview includes mappings down to ${topologyReport.connecting_score.toFixed(3)}. Dashed edges below ${cutoff} require approval.`);
         button('Preview approved mappings only', () => void work('Comparing approved mappings…', () => compareInEditor()), explanation);
       } else {
         if (groupsAtCutoff.length > 1) {
@@ -606,12 +727,14 @@ export function mount(host, initial) {
       previewMode = null;
       setNetwork(copy, true);
       comparisonBasis = comparisonKey(copy.network);
+      reviewingWeak = pendingWeak(copy.network).length > 0;
       status.textContent = info.unreviewed_weak
-        ? 'Topology applied. Review the dashed weak mappings before saving.'
+        ? 'Topology applied. Review the listed weak mappings before saving.'
         : info.mapped_components > 1 || info.mapped_ligands < info.ligands
           ? 'Topology applied. Select the components to run before saving.'
           : 'Topology applied. Review and save the network before continuing.';
       renderCompare();
+      if (reviewingWeak) focusConnectionReview();
     }, description, true);
     apply.disabled = applied;
   }
@@ -661,7 +784,7 @@ export function mount(host, initial) {
       if (comparisonBasis && comparisonBasis !== comparisonKey(network)) {
         resetComparison();
         renderCompare();
-      }
+      } else renderConnections();
       inspect();
     },
     onSelect(ids, edge) {
@@ -681,7 +804,7 @@ export function mount(host, initial) {
     },
   });
   graphHost.append(editor.root);
-  root.append(toolbar, fields, status, compare, graphHost);
+  root.append(toolbar, fields, status, connections, compare, graphHost);
   const mappingViewer = createMappingViewer(root);
   host.replaceChildren(root);
   renderCompare();

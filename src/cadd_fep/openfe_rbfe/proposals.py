@@ -121,6 +121,7 @@ def candidate_graph(
     *,
     expand: bool = False,
     include_weak: bool = False,
+    component_ids: dict[str, int] | None = None,
 ) -> nx.Graph:
     from rdkit import DataStructs
 
@@ -139,6 +140,10 @@ def candidate_graph(
                 (-score, target)
                 for score, target in zip(similarities, ids)
                 if source != target
+                and (
+                    component_ids is None
+                    or component_ids[source] != component_ids[target]
+                )
             ),
         )
         pairs.update(tuple(sorted((source, target))) for _, target in targets[:limit])
@@ -164,6 +169,30 @@ def candidate_graph(
             graph.add_edge(edge.source_id, edge.target_id, score=edge.score, edge=edge)
         report_advance(index)
     return graph
+
+
+def suggest_connections(planner: Planner) -> tuple[list[Edge], int]:
+    """Find the strongest set of links between current components without replacing edges."""
+    groups = components(planner.network)
+    if len(groups) < 2:
+        return [], len(groups)
+    component_ids = {key: index for index, group in enumerate(groups) for key in group}
+    graph = candidate_graph(
+        planner, set(), include_weak=True, component_ids=component_ids
+    )
+    forest = nx.utils.UnionFind(range(len(groups)))
+    links = []
+    remaining = len(groups)
+    for edge in sorted(
+        (data["edge"] for _, _, data in graph.edges(data=True)),
+        key=lambda edge: (-edge.score, edge.edge_id),
+    ):
+        a, b = component_ids[edge.source_id], component_ids[edge.target_id]
+        if forest[a] != forest[b]:
+            forest.union(a, b)
+            links.append(edge)
+            remaining -= 1
+    return links, remaining
 
 
 def coverage(

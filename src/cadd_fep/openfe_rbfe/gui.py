@@ -37,7 +37,12 @@ from .planner import (
     morgan_fingerprints,
     validate_review,
 )
-from .proposals import TOPOLOGIES, resolve_ligand, topology_proposals
+from .proposals import (
+    TOPOLOGIES,
+    resolve_ligand,
+    suggest_connections,
+    topology_proposals,
+)
 from .settings import ManualPair, RbfeConfig, describe, native_settings, repeat_count
 from .workflow import plan_network
 
@@ -243,6 +248,26 @@ def _mapped_edge(edge: Edge, planner: Planner) -> dict:
         "first": _picture(planner.nodes[edge.source_id], edge.atom_map),
         "second": _picture(planner.nodes[edge.target_id], edge.atom_map.values()),
     }
+
+
+@router.post("/connections")
+def connections(network: Network) -> dict:
+    """Preview links between existing components for explicit approval."""
+    if not _preview_slots.acquire(blocking=False):
+        raise HTTPException(
+            429, "The server is checking other networks. Try again in a moment."
+        )
+    try:
+        planner = Planner(network)
+        edges, remaining = suggest_connections(planner)
+        return {
+            "choices": [_mapped_edge(edge, planner) for edge in edges],
+            "remaining_components": remaining,
+        }
+    except (ValueError, OSError, RuntimeError, KeyError) as error:
+        raise HTTPException(422, str(error)) from error
+    finally:
+        _preview_slots.release()
 
 
 @router.post("/bridge")
