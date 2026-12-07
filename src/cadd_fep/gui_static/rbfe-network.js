@@ -1078,7 +1078,8 @@ const buildCanvasEditor = (options = {}) => {
       hitLine.addEventListener("click", onSelect);
       line.addEventListener("click", onSelect);
       text.addEventListener("click", onSelect);
-      if (workbench) {
+      if (options.readOnly) group.style.pointerEvents = "none";
+      if (workbench && !options.readOnly) {
         group.setAttribute("tabindex", "0");
         group.setAttribute("role", "button");
         const description = "Inspect " + center.source.display_name + " to " + center.target.display_name;
@@ -1120,8 +1121,8 @@ const buildCanvasEditor = (options = {}) => {
 
     visibleNodes.forEach((node) => {
       const card = document.createElement("div");
-      card.tabIndex = 0;
-      card.setAttribute("role", "button");
+      card.tabIndex = options.readOnly ? -1 : 0;
+      card.setAttribute("role", options.readOnly ? "img" : "button");
       card.setAttribute("aria-label", options.inspect ? node.display_name : "Select ligand " + node.ligand_id);
       card.dataset.ligandId = node.ligand_id;
       card.addEventListener("keydown", event => {
@@ -1262,6 +1263,7 @@ const buildCanvasEditor = (options = {}) => {
         });
       });
 
+      if (options.readOnly) card.style.pointerEvents = "none";
       if (workbench) visibleCards.set(node.ligand_id, card);
       nodeLayer.appendChild(card);
     });
@@ -1453,13 +1455,20 @@ const buildCanvasEditor = (options = {}) => {
     toolbar.insertBefore(arrangeButton, deleteEdgeButton);
     fullscreenButton.className = "rbfe-fullscreen-toggle";
     toolbar.append(fullscreenButton);
+    if (options.readOnly) {
+      for (const control of [createEdgeButton, deleteEdgeButton, undoButton, redoButton, layoutMode, arrangeButton]) control.remove();
+    }
     viewport.className = "rbfe-network-canvas";
     viewport.style.removeProperty("height");
     viewport.style.touchAction = "none";
     detailsGrid.className = "rbfe-network-details"; detailsGrid.style.display = "block";
     const layout = document.createElement("div"); layout.className = "rbfe-network-layout";
     if (options.inspect) detailsGrid.replaceChildren(options.inspect);
-    layout.append(viewport, detailsGrid); root.replaceChildren(toolbar, actionStatus, layout);
+    if (options.readOnly) {
+      layout.classList.add("rbfe-read-only-layout");
+      layout.append(viewport);
+    } else layout.append(viewport, detailsGrid);
+    root.replaceChildren(toolbar, actionStatus, layout);
     emptyState.textContent = "Build from selected inputs or load a network to begin.";
     const workspace = options.fullscreenTarget || root;
     workspace.classList.add("rbfe-workspace");

@@ -168,3 +168,42 @@ def test_comparison_and_result_bundle_preserve_direction_and_context(
     assert not bundle.matching_results()
     save_bundle(bundle, paths["network_bundle"])
     assert not load_bundle(paths["network_bundle"]).edge_results
+
+
+def test_workbench_compares_existing_draft_without_job(tmp_path, series, monkeypatch):
+    from cadd_fep.openfe_rbfe import gui
+    from caddforge_gui.app import build_config, create_app
+    from fastapi.testclient import TestClient
+
+    old_edge = ring_edges(series[0], series[1])
+    replacement = ring_edges(series[1], series[2])
+    base = Network(receptor_pdb="ATOM", nodes=series, edges=[old_edge])
+
+    def proposals(network, poses, *, reference, hub):
+        assert [node.ligand_id for node in poses] == [node.ligand_id for node in series]
+        assert hub == series[1].ligand_id
+        star = network.model_copy(update={"edges": [replacement]})
+        return {"star": star}, [
+            {
+                "topology": "star",
+                "cycle_coverage": 0,
+                "weakest_score": 0.8,
+                "transformations": 1,
+            }
+        ]
+
+    monkeypatch.setattr(gui, "topology_proposals", proposals)
+    app = create_app(build_config(runs_root=tmp_path / "runs", auth_mode="none"))
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/ext/fep/rbfe/network/compare",
+            json={
+                "network": base.model_dump(mode="json"),
+                "star_hub": series[1].ligand_id,
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["recommended"] == "star"
+        assert response.json()["variants"]["star"][0]["edge_id"] == replacement.edge_id
+        assert client.get("/api/v1/jobs").json()["total"] == 0
+    assert base.edges == [old_edge]

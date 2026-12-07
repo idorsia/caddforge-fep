@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from pathlib import Path
+from threading import BoundedSemaphore
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -36,6 +37,7 @@ from .planner import (
     morgan_fingerprints,
     validate_review,
 )
+from .proposals import resolve_ligand, topology_proposals
 from .settings import ManualPair, RbfeConfig, describe, native_settings, repeat_count
 from .workflow import plan_network
 
@@ -43,6 +45,7 @@ if TYPE_CHECKING:
     from caddforge.gui import GuiSetupWarning
 
 router = APIRouter(prefix="/rbfe/network")
+_preview_slots = BoundedSemaphore(2)
 
 
 class DraftInputs(BaseModel):
@@ -92,7 +95,9 @@ def _payload(network: Network) -> dict:
 def plan(payload: DraftInputs) -> dict:
     try:
         if payload.planning_mode not in ("automatic", "manual"):
-            raise ValueError("Use a planning job to compare generated topologies")
+            raise ValueError(
+                "Use Compare topologies in the Network editor to preview alternative edges"
+            )
         return _payload(plan_network(payload, payload.draft))
     except (ValueError, OSError, RuntimeError, KeyError) as error:
         raise HTTPException(422, str(error)) from error
@@ -106,6 +111,53 @@ def open_saved(payload: DraftInputs) -> dict:
         return _payload(load_bundle(payload.network_bundle))
     except (ValueError, OSError, RuntimeError) as error:
         raise HTTPException(422, str(error)) from error
+
+
+class TopologyPreviewRequest(BaseModel):
+    network: Network
+    star_hub: str | None = None
+
+
+@router.post("/compare")
+def compare_topologies(payload: TopologyPreviewRequest) -> dict:
+    """Preview alternative edges for the same ligands without submitting a workflow."""
+    if not _preview_slots.acquire(blocking=False):
+        raise HTTPException(
+            429, "The server is comparing other networks. Try again in a moment."
+        )
+    try:
+        network = payload.network
+        if len(network.nodes) < 2:
+            raise ValueError("Build or open a network with at least two ligands")
+        hub = resolve_ligand(network.nodes, payload.star_hub)
+        options, summaries = topology_proposals(
+            network,
+            network.nodes,
+            reference=network.reference_id,
+            hub=hub,
+        )
+        eligible = [row for row in summaries if row["topology"] in options]
+        recommendation = max(
+            eligible,
+            key=lambda row: (
+                row["cycle_coverage"],
+                row["weakest_score"],
+                -row["transformations"],
+            ),
+            default=None,
+        )
+        return {
+            "recommended": recommendation["topology"] if recommendation else None,
+            "options": summaries,
+            "variants": {
+                key: [edge.model_dump(mode="json") for edge in option.edges]
+                for key, option in options.items()
+            },
+        }
+    except (ValueError, OSError, RuntimeError, KeyError) as error:
+        raise HTTPException(422, str(error)) from error
+    finally:
+        _preview_slots.release()
 
 
 class ProposalRequest(BaseModel):
@@ -356,10 +408,12 @@ def extend_draft(job: Job, result: Result) -> dict:
 
 
 def config_preparer(data: dict, **kwargs) -> dict:
-    if data.get("validation_sdf") or data.get("compare_topologies"):
+    if data.get("validation_sdf"):
         data["operation_mode"] = "plan"
-    if data.get("operation_mode") == "plan":
         return data
+    # Old interactive comparison drafts can still carry planning flags.
+    data["operation_mode"] = "run"
+    data["compare_topologies"] = False
     repeat_count(data.get("settings_overrides") or {})
     if data.get("network_bundle"):
         try:

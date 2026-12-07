@@ -9,7 +9,8 @@ export function mount(host, initial) {
   let busy = false, loading = false, dirty = false;
   let selection = [], selectedEdge = null, choices = [], routes = [];
   let groups = [], reviewSelection = null;
-  let topologyReport = null, previewMode = null;
+  let topologyReport = null, previewMode = null, previewCanvas = null;
+  let comparisonHub = '', publishedComparison = false, comparisonBasis = '';
   const previews = new Map();
   const similarities = new Map();
   const storageKey = `caddforge:hybrid-rbfe:${window.__BASE_PATH__ || ''}:${initial.draftId}`;
@@ -81,7 +82,7 @@ export function mount(host, initial) {
   function setDirty(value) {
     dirty = value;
     context.setDirty(value);
-    save.disabled = busy || !editor.getNetwork() || !dirty;
+    save.disabled = busy || !editor.getNetwork() || !dirty || previewMode !== null;
     try {
       if (value) localStorage.setItem(storageKey, JSON.stringify({
         network: editor.getNetwork(), reviewSelection,
@@ -106,7 +107,7 @@ export function mount(host, initial) {
       busy = false;
       root.inert = false;
       context.setBusy(false);
-      save.disabled = !dirty;
+      save.disabled = !dirty || previewMode !== null;
     }
   }
 
@@ -311,11 +312,16 @@ export function mount(host, initial) {
     const network = editor.getNetwork();
     if (context.config.validation_sdf) throw new Error('Continue to Review to plan from the affinity dataset.');
     const next = await request('plan', {...inputs(), draft: network || null});
+    resetComparison();
     setNetwork(next, true);
+    renderCompare();
     status.textContent = network ? 'Review the updated network.' : 'Review the proposed network.';
   }));
   const open = button('Open saved network', () => void work('Opening network…', async () => {
-    setNetwork(await request('open', inputs()), false);
+    const saved = await request('open', inputs());
+    resetComparison();
+    setNetwork(saved, false);
+    renderCompare();
     status.textContent = 'Network opened.';
   }));
 
@@ -336,36 +342,72 @@ export function mount(host, initial) {
   toolbar.append(search, filter);
   search.oninput = filter.onchange = () => editor.refresh();
 
-  function drawPreview(network, container) {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', '0 0 480 235');
-    svg.setAttribute('aria-label', 'Schematic preview of the candidate connections');
-    svg.setAttribute('role', 'img');
-    const points = new Map();
-    const degree = new Map(network.nodes.map(node => [node.ligand_id, 0]));
-    for (const edge of network.edges) {
-      degree.set(edge.source_id, degree.get(edge.source_id) + 1);
-      degree.set(edge.target_id, degree.get(edge.target_id) + 1);
+  function resetComparison() {
+    topologyReport = null;
+    previewMode = null;
+    publishedComparison = false;
+    comparisonBasis = '';
+    previews.clear();
+  }
+
+  function showNetworkPreview(candidate) {
+    if (!candidate) {
+      editor.root.hidden = false;
+      previewCanvas?.dispose();
+      previewCanvas?.root.remove();
+      previewCanvas = null;
+      return;
     }
-    const ids = [...degree.keys()].sort((a,b) => degree.get(b)-degree.get(a) || a.localeCompare(b));
-    if (network.topology === 'star') points.set(ids.shift(), [240, 117]);
-    ids.forEach((id,i) => {
-      const theta = 2 * Math.PI * i / ids.length - Math.PI / 2;
-      points.set(id, [240 + 209 * Math.cos(theta), 117 + 94 * Math.sin(theta)]);
-    });
-    const shape = (tag, attrs) => {
-      const element = document.createElementNS(svg.namespaceURI, tag);
-      Object.entries(attrs).forEach(([key,value]) => element.setAttribute(key, value));
-      svg.append(element);
-    };
-    for (const edge of network.edges) {
-      const [x1,y1] = points.get(edge.source_id), [x2,y2] = points.get(edge.target_id);
-      shape('line', {x1,y1,x2,y2,stroke:'var(--line)', 'stroke-width': 1.6});
+    if (!previewCanvas) {
+      previewCanvas = buildCanvasEditor({hostManaged: true, directed: true, readOnly: true});
+      graphHost.append(previewCanvas.root);
     }
-    for (const [id,[cx,cy]] of points) {
-      shape('circle', {cx,cy,r:id === network.reference_id ? 6 : 4,fill:id === network.reference_id ? 'var(--accent)' : 'var(--blue)'});
+    const sample = structuredClone(candidate);
+    for (const node of sample.network.nodes) {
+      node.layout_x = node.layout_y = null;
     }
-    container.append(svg);
+    if (sample.network.topology === 'star') {
+      const hub = sample.network.edges[0]?.source_id;
+      const ordered = sample.network.nodes.filter(node => node.ligand_id !== hub);
+      const center = sample.network.nodes.find(node => node.ligand_id === hub);
+      if (center && ordered.length) {
+        const radius = Math.max(240, ordered.length * 42);
+        center.layout_x = center.layout_y = radius + 130;
+        ordered.forEach((node, index) => {
+          const angle = 2 * Math.PI * index / ordered.length;
+          node.layout_x = center.layout_x + radius * Math.cos(angle);
+          node.layout_y = center.layout_y + radius * Math.sin(angle);
+        });
+      }
+    }
+    editor.root.hidden = true;
+    previewCanvas.setNetwork(sample);
+  }
+
+  function comparisonKey(network) {
+    return JSON.stringify([network.nodes.map(node => [node.ligand_id, node.partial_charges]),
+      network.edges.map(edge => [edge.edge_id, edge.score]), network.reference_id,
+      network.reference_dg, network.minimum_score, network.allow_charge_change]);
+  }
+
+  async function compareInEditor() {
+    const network = editor.getNetwork();
+    const result = await request('compare', {network, star_hub: comparisonHub || null});
+    resetComparison();
+    topologyReport = result;
+    comparisonBasis = comparisonKey(network);
+    for (const [mode, edges] of Object.entries(result.variants)) {
+      const edgeIds = new Set(edges.map(edge => edge.edge_id));
+      previews.set(mode, {network: {
+        ...network, edges, topology: mode, selected_edge_ids: null,
+        edge_results: (network.edge_results || []).filter(record => edgeIds.has(record.edge_id)),
+      }});
+    }
+    previewMode = result.recommended;
+    renderCompare();
+    status.textContent = previewMode
+      ? 'Previewing an alternative. Apply it to use those transformations.'
+      : 'No connected alternatives found with the current mapping settings.';
   }
 
   function renderCompare() {
@@ -376,6 +418,10 @@ export function mount(host, initial) {
     graphHost.hidden = dataset;
     search.hidden = filter.hidden = dataset;
     save.hidden = dataset;
+    const active = !dataset && previews.get(previewMode);
+    showNetworkPreview(active);
+    build.disabled = open.disabled = Boolean(active);
+    save.disabled = busy || !dirty || Boolean(active);
     if (dataset) {
       text(compare, 'Compare validation maps', 'h3');
       text(compare, 'The planning job compares four topologies and reports which affinity bins it can cover. Continue to Review to submit planning only.');
@@ -385,9 +431,7 @@ export function mount(host, initial) {
           if (dirty && !window.confirm('Discard unsaved edits from the current network draft?')) return;
           editor.clearNetwork();
           setDirty(false);
-          topologyReport = null;
-          previewMode = null;
-          previews.clear();
+          resetComparison();
           context.onChange({network_bundle:null, input_networks:[], ligand_sdfs:[], proposal_job_id:null, manual_pairs:[],
                             operation_mode:'plan', planning_mode:'automatic'});
           renderCompare();
@@ -395,31 +439,23 @@ export function mount(host, initial) {
       }
       return;
     }
+    const current = editor.getNetwork();
     if (!topologyReport) {
-      const planning = context.config.compare_topologies;
-      const reviewTopologyPlan = () => {
-        if (dirty) {
-          status.textContent = 'Save your edits before planning alternative topologies.';
-          save.focus();
-          return;
-        }
-        const patch = {compare_topologies: true, operation_mode: 'plan'};
-        if (context.reviewDraft) {
-          context.reviewDraft(patch);
-        } else {
-          context.onChange(patch);
-          status.textContent = 'Topology comparison is ready. Select Review, then submit the planning job.';
-        }
-      };
-      button(planning ? 'Review topology plan' : 'Compare topologies', reviewTopologyPlan, compare);
-      if (planning) {
-        button('Return to calculation setup', () => {
-          context.onChange({compare_topologies: false, operation_mode: 'run'});
-          status.textContent = 'Continue setting up the calculation.';
-        }, compare);
-        text(compare, 'Planning only · four candidate topologies');
-        fieldControls(compare);
-      }
+      if (!current || current.nodes.length < 2) return;
+      const controls = document.createElement('div');
+      controls.className = 'network-editor-toolbar';
+      compare.append(controls);
+      button('Compare topologies', () => void work('Checking alternative transformations…', compareInEditor), controls);
+      const hubLabel = document.createElement('label');
+      hubLabel.textContent = 'Star hub';
+      const hubSelect = document.createElement('select');
+      hubSelect.add(new Option('Use reference or automatic hub', ''));
+      for (const node of current.nodes) hubSelect.add(new Option(node.display_name, node.ligand_id));
+      hubSelect.value = current.nodes.some(node => node.ligand_id === comparisonHub) ? comparisonHub : '';
+      comparisonHub = hubSelect.value;
+      hubSelect.onchange = () => { comparisonHub = hubSelect.value; };
+      hubLabel.append(hubSelect);
+      controls.append(hubLabel);
       return;
     }
     text(compare, 'Compare topologies', 'h3');
@@ -429,32 +465,55 @@ export function mount(host, initial) {
     const cards = document.createElement('div');
     cards.className = 'rbfe-proposal-cards';
     compare.append(cards);
+    const currentCard = button('Current network', () => {
+      previewMode = null;
+      renderCompare();
+      compare.querySelector('[aria-pressed="true"]')?.focus();
+      status.textContent = 'Current network.';
+    }, cards);
+    currentCard.className = 'backend-card rbfe-proposal-card';
+    currentCard.setAttribute('aria-pressed', String(previewMode === null));
+    if (current) text(currentCard, `${current.nodes.length} ligands · ${current.edges.length} edges`, 'small');
     for (const option of topologyReport.options) {
       const label = option.label + (option.topology === topologyReport.recommended ? ' · Recommended' : '');
-      const card = button(label, () => void work('Opening topology preview…', async () => {
+      const show = () => {
         previewMode = option.topology;
-        if (!previews.has(previewMode)) {
-          previews.set(previewMode, await request('proposals', {job_id: context.config.proposal_job_id, topology: previewMode}));
-        }
         renderCompare();
-        requestAnimationFrame(() => {
-          if (!context.signal.aborted) compare.querySelector('[aria-pressed="true"]')?.focus();
+        status.textContent = 'Previewing an alternative. Apply it to use those transformations.';
+      };
+      const card = button(label, () => {
+        if (previews.has(option.topology)) {
+          show();
+          compare.querySelector('[aria-pressed="true"]')?.focus();
+        } else void work('Opening topology preview…', async () => {
+          previews.set(option.topology, await request('proposals', {job_id: context.config.proposal_job_id, topology: option.topology}));
+          show();
+          requestAnimationFrame(() => {
+            if (!context.signal.aborted) compare.querySelector('[aria-pressed="true"]')?.focus();
+          });
         });
-        status.textContent = 'Preview only. Apply this topology to edit it.';
-      }), cards);
+      }, cards);
       card.className = 'backend-card rbfe-proposal-card';
       card.setAttribute('aria-pressed', String(option.topology === previewMode));
-      card.disabled = !option.artifact;
-      text(card, option.artifact ? `${option.ligands} ligands · ${option.transformations} edges` : 'Unavailable', 'small');
-      if (!option.artifact && option.warnings.length) text(card, option.warnings[0], 'small');
+      const available = previews.has(option.topology) || Boolean(option.artifact);
+      card.disabled = !available;
+      text(card, available ? `${option.ligands} ligands · ${option.transformations} edges` : 'Unavailable', 'small');
+      if (!available && option.warnings.length) text(card, option.warnings[0], 'small');
     }
     const info = topologyReport.options.find(option => option.topology === previewMode);
     const candidate = previews.get(previewMode);
+    if (!publishedComparison) {
+      button('Change star hub or recompare', () => {
+        previewMode = null;
+        topologyReport = null;
+        renderCompare();
+        compare.querySelector('button')?.focus();
+      }, compare);
+    }
     if (!info || !candidate) return;
     const details = document.createElement('div');
-    details.className = 'rbfe-proposal-detail';
+    details.className = 'rbfe-proposal-detail rbfe-proposal-detail-inline';
     compare.append(details);
-    drawPreview(candidate.network, details);
     const description = document.createElement('div');
     details.append(description);
     text(description, info.label, 'h4');
@@ -495,30 +554,14 @@ export function mount(host, initial) {
     const applied = previous?.topology === previewMode && ![...ligands,...edges].some(Boolean);
     const apply = button(applied ? 'Applied to network' : 'Apply topology', () => {
       if (dirty && !window.confirm('Replace the current unsaved network edits with this topology?')) return;
-      const copy = structuredClone(candidate);
-      const positions = new Map(previous?.nodes.map(node => [node.ligand_id, node]) || []);
-      for (const node of copy.network.nodes) {
-        const prior = positions.get(node.ligand_id);
-        if (prior) [node.layout_x, node.layout_y] = [prior.layout_x, prior.layout_y];
-      }
+      const copy = {network: structuredClone(previewCanvas.getNetwork())};
+      previewMode = null;
       setNetwork(copy, true);
+      comparisonBasis = comparisonKey(copy.network);
       status.textContent = 'Topology applied. Review and save the network before continuing.';
       renderCompare();
     }, description, true);
     apply.disabled = applied;
-  }
-
-  function fieldControls(container) {
-    for (const [key, label] of [['reference','Reference ligand name or ID'], ['star_hub','Star hub override']]) {
-      const wrapper = document.createElement('label');
-      wrapper.textContent = label;
-      const input = document.createElement('input');
-      input.type = 'text';
-      input.value = context.config[key] || '';
-      input.onchange = () => context.onChange({[key]: input.value || null});
-      wrapper.append(input);
-      container.append(wrapper);
-    }
   }
 
   const controls = [];
@@ -563,6 +606,10 @@ export function mount(host, initial) {
       }
       recalculate(network);
       setDirty(true);
+      if (comparisonBasis && comparisonBasis !== comparisonKey(network)) {
+        resetComparison();
+        renderCompare();
+      }
       inspect();
     },
     onSelect(ids, edge) {
@@ -589,22 +636,19 @@ export function mount(host, initial) {
   async function loadReview() {
     if (context.config.proposal_job_id) {
       topologyReport = await request('proposals', {job_id: context.config.proposal_job_id});
-      previewMode = topologyReport.selected || topologyReport.recommended;
-      if (previewMode) {
-        previews.set(previewMode, await request('proposals', {job_id: context.config.proposal_job_id, topology: previewMode}));
-      }
-      renderCompare();
+      publishedComparison = true;
     }
     if (!dirty && context.config.network_bundle) {
       setNetwork(await request('open', inputs()), false);
-      if (topologyReport) renderCompare();
     }
+    renderCompare();
   }
   try {
     const previous = JSON.parse(localStorage.getItem(storageKey) || 'null');
     if (previous?.network) {
       setNetwork(previous, true);
       reviewSelection = previous.reviewSelection;
+      renderCompare();
       inspect();
     }
     if (context.config.proposal_job_id || (!dirty && context.config.network_bundle)) {
@@ -614,7 +658,6 @@ export function mount(host, initial) {
   return {
     update(next) {
       const refresh = Boolean(next.config.validation_sdf) !== Boolean(context.config.validation_sdf)
-        || next.config.compare_topologies !== context.config.compare_topologies
         || (next.config.validation_sdf && next.config.network_bundle !== context.config.network_bundle);
       context = next;
       controls.forEach(control => control.update());
@@ -622,6 +665,7 @@ export function mount(host, initial) {
     },
     dispose() {
       mappingViewer.dispose();
+      previewCanvas?.dispose();
       controls.forEach(control => control.dispose());
       editor.dispose();
       host.replaceChildren();

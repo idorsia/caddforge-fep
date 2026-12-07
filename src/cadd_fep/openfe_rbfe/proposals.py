@@ -139,6 +139,11 @@ def candidate_graph(
         pairs.update(tuple(sorted((source, target))) for _, target in targets[:limit])
         if not expand and source in focus:
             pairs.update(tuple(sorted((source, target))) for _, target in targets)
+    pairs.difference_update(
+        tuple(sorted(edge.pair))
+        for edge in planner.network.edges
+        if edge.score >= planner.network.minimum_score
+    )
     if pairs:
         report_stage(
             "Expand candidate mappings" if expand else "Score candidate mappings",
