@@ -211,9 +211,11 @@ def _publish_proposals(config: RbfeConfig, out: Path) -> dict[str, Path]:
         reference = resolve_ligand(nodes, config.reference) or base.reference_id
         hub = resolve_ligand(nodes, config.star_hub)
         bins, values = {}, {}
-    modes = (
-        TOPOLOGIES if config.compare_topologies or settings else [config.planning_mode]
-    )
+    requested = config.dataset_topology if settings else config.planning_mode
+    if settings:
+        modes = [requested] if requested in TOPOLOGIES else TOPOLOGIES
+    else:
+        modes = TOPOLOGIES if config.compare_topologies else [requested]
     if candidates:
         variants, details = topology_proposals(
             base,
@@ -251,9 +253,7 @@ def _publish_proposals(config: RbfeConfig, out: Path) -> dict[str, Path]:
                 -row["transformations"],
             ),
         )["topology"]
-    chosen = (
-        config.planning_mode if config.planning_mode in TOPOLOGIES else recommendation
-    )
+    chosen = requested if requested in TOPOLOGIES else recommendation
     out.mkdir(parents=True, exist_ok=True)
     outputs = {"topology_report": out / "topologies.json"}
     for row in details:
@@ -270,6 +270,7 @@ def _publish_proposals(config: RbfeConfig, out: Path) -> dict[str, Path]:
     atomic_write_json(
         outputs["topology_report"],
         {
+            "requested_topology": requested,
             "recommended": recommendation,
             "selected": chosen if chosen in variants else None,
             "options": details,

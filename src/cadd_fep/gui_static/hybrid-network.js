@@ -431,8 +431,15 @@ export function mount(host, initial) {
     build.disabled = open.disabled = Boolean(active);
     save.disabled = busy || !dirty || Boolean(active);
     if (dataset) {
-      text(compare, 'Compare validation maps', 'h3');
-      text(compare, 'The planning job compares four topologies and reports which affinity bins it can cover. Continue to Review to submit planning only.');
+      const topology = context.config.validation_topology ?? context.config.planning_mode ?? 'automatic';
+      const labels = {star: 'Star', spanning_tree: 'Minimal spanning tree', redundant: 'Minimal redundant', lomap: 'LOMAP'};
+      text(compare, labels[topology] ? `Plan a ${labels[topology]} validation map` : 'Compare validation maps', 'h3');
+      const description = topology === 'star'
+        ? 'Compound selection is limited to direct, eligible hub mappings. The report shows affinity coverage and any shortfall.'
+        : labels[topology]
+          ? 'The planner selects compounds for this topology and reports affinity coverage.'
+          : 'The planner compares four topologies and reports which affinity bins each one can cover.';
+      text(compare, description + ' Continue to Review to submit planning only.');
       if (dirty || context.config.network_bundle || context.config.input_networks?.length) {
         text(compare, 'A structure-based network is still attached to this draft.');
         button('Start a fresh dataset plan', () => {
@@ -466,7 +473,9 @@ export function mount(host, initial) {
       controls.append(hubLabel);
       return;
     }
-    text(compare, 'Compare topologies', 'h3');
+    const requested = publishedComparison && topologyReport.requested_topology !== 'automatic'
+      ? topologyReport.requested_topology : null;
+    text(compare, requested ? 'Planned validation map' : 'Compare topologies', 'h3');
     if (topologyReport.eligible_records > topologyReport.candidate_records) {
       text(compare, `Mapped a shortlist of ${topologyReport.candidate_records} from ${topologyReport.eligible_records} eligible poses. Coverage reflects that search.`, 'small');
     }
@@ -510,7 +519,8 @@ export function mount(host, initial) {
     currentCard.setAttribute('aria-pressed', String(previewMode === null));
     if (current) text(currentCard, `${current.nodes.length} ligands · ${current.edges.length} edges`, 'small');
     for (const option of topologyReport.options) {
-      const label = option.label + (option.topology === topologyReport.recommended ? ' · Recommended' : '');
+      const label = option.label + (option.topology === requested ? ' · Requested'
+        : option.topology === topologyReport.recommended ? ' · Recommended' : '');
       const show = () => {
         previewMode = option.topology;
         renderCompare();
@@ -554,7 +564,8 @@ export function mount(host, initial) {
     const description = document.createElement('div');
     details.append(description);
     text(description, info.label, 'h4');
-    if (info.topology === topologyReport.recommended) {
+    if (info.star_hub) text(description, `Hub: ${info.star_hub}`, 'small');
+    if (info.topology === topologyReport.recommended && info.topology !== requested) {
       text(description, Object.keys(info.available_bins || {}).length
         ? 'Recommended for affinity coverage, closure cycles, mapping strength and cost.'
         : 'Recommended for closure cycles, mapping strength and cost.', 'small');
@@ -699,7 +710,11 @@ export function mount(host, initial) {
   return {
     update(next) {
       const refresh = Boolean(next.config.validation_sdf) !== Boolean(context.config.validation_sdf)
-        || (next.config.validation_sdf && next.config.network_bundle !== context.config.network_bundle);
+        || (next.config.validation_sdf && (
+          next.config.network_bundle !== context.config.network_bundle
+          || next.config.validation_topology !== context.config.validation_topology
+          || next.config.planning_mode !== context.config.planning_mode
+        ));
       context = next;
       controls.forEach(control => control.update());
       if (refresh) renderCompare();

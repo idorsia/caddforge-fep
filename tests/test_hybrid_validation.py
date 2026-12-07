@@ -258,3 +258,58 @@ def test_comparison_keeps_groups_and_reviewed_bridges(series, monkeypatch):
         "lacks eligible links"
         in next(row for row in rows if row["topology"] == "star")["warnings"][0]
     )
+
+
+@pytest.mark.skipif(
+    installed_openfe_version() != "1.13.0", reason="Requires qualified OpenFE"
+)
+def test_forced_dataset_star_selects_spokes_before_publishing(
+    tmp_path, series, monkeypatch
+):
+    from cadd_fep.openfe_rbfe.settings import RbfeConfig
+    from cadd_fep.openfe_rbfe.workflow import _publish_proposals
+
+    receptor = tmp_path / "prepared.pdb"
+    receptor.write_text("ATOM      1  CA  ALA A   1       0.000   0.000   0.000\n")
+    path = tmp_path / "dataset.sdf"
+    with Chem.SDWriter(str(path)) as writer:
+        for number, node in enumerate(series, 1):
+            mol = node.molecule()
+            mol.SetProp("_Name", node.display_name)
+            mol.SetProp("Kd", str(10**number))
+            writer.write(mol)
+
+    def only_chain(self, source, target):
+        a, b = self.nodes[source], self.nodes[target]
+        return (
+            [ring_edges(a, b)]
+            if abs(a.source_record_index - b.source_record_index) == 1
+            else []
+        )
+
+    monkeypatch.setattr(Planner, "propose", only_chain)
+    config = RbfeConfig(
+        operation_mode="plan",
+        protein_pdb=receptor,
+        validation_sdf=path,
+        validation=ValidationSettings(affinity_field="Kd", ligand_budget=4),
+        validation_topology="star",
+        reference="1",
+    )
+    outputs = _publish_proposals(config, tmp_path / "plan")
+    report = json.loads(outputs["topology_report"].read_text())
+    assert report["requested_topology"] == report["selected"] == "star"
+    assert len(report["options"]) == 1
+    assert report["options"][0]["star_hub"] == "Ligand 1"
+    assert report["options"][0]["eligible_spokes"] == 1
+    network = load_bundle(outputs["network_bundle"])
+    assert {node.display_name for node in network.nodes} == {"Ligand 1", "Ligand 2"}
+    assert len(network.edges) == 1
+    assert network.reference_id in network.edges[0].pair
+    assert network.topology == "star"
+    assert (
+        config.model_copy(
+            update={"validation_topology": None, "planning_mode": "star"}
+        ).dataset_topology
+        == "star"
+    )

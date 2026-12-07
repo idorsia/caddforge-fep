@@ -37,7 +37,7 @@ from .planner import (
     morgan_fingerprints,
     validate_review,
 )
-from .proposals import resolve_ligand, topology_proposals
+from .proposals import TOPOLOGIES, resolve_ligand, topology_proposals
 from .settings import ManualPair, RbfeConfig, describe, native_settings, repeat_count
 from .workflow import plan_network
 
@@ -289,10 +289,12 @@ def retain(config: RbfeConfig, job: Job) -> None:
 
 def review(config: RbfeConfig) -> dict:
     if config.operation_mode == "plan":
-        return {
-            "rows": {"Operation": "Plan ligand networks", "Sampling tasks": 0},
-            "warnings": [],
-        }
+        rows = {"Operation": "Plan ligand networks", "Sampling tasks": 0}
+        if config.validation_sdf:
+            rows["Validation map topology"] = TOPOLOGIES.get(
+                config.dataset_topology, "Automatic · compare four topologies"
+            )
+        return {"rows": rows, "warnings": []}
     network = load_bundle(config.network_bundle)
     repeat = repeat_count(config.settings_overrides)
     counts = {"same": 0, "charge": 0}
@@ -363,7 +365,21 @@ def adapter(job: Job, result: Result | None) -> dict:
             ),
             "Unavailable",
         )
-        payload["metrics"]["Recommended topology"] = recommendation
+        requested = report.get("requested_topology")
+        if requested in TOPOLOGIES:
+            payload["metrics"]["Requested topology"] = TOPOLOGIES[requested]
+        else:
+            payload["metrics"]["Recommended topology"] = recommendation
+        selected = next(
+            (
+                option
+                for option in report["options"]
+                if option["topology"] == report["selected"]
+            ),
+            {},
+        )
+        if selected.get("star_hub"):
+            payload["metrics"]["Star hub"] = selected["star_hub"]
     if result:
         bundle = result.paths.get("network_bundle") or result.paths.get(
             "recommended_network_bundle"
@@ -494,9 +510,16 @@ def tool_spec() -> GuiToolSpec:
                     ),
                     GuiFieldGroup(
                         "Affinity dataset",
-                        ("validation_sdf", "validation", "reference", "star_hub"),
+                        (
+                            "validation_sdf",
+                            "validation_topology",
+                            "validation",
+                            "reference",
+                            "star_hub",
+                            "minimum_mapping_score",
+                        ),
                         step="inputs",
-                        description="Use one comparable assay and prepared poses in the receptor coordinate frame. An optional reference or star hub can be selected by SDF record number.",
+                        description="Use one comparable assay and prepared poses in the receptor coordinate frame. Choose Star to select only compounds that map directly to the hub.",
                     ),
                 ),
             ),

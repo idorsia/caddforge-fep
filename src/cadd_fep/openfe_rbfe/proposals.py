@@ -423,6 +423,34 @@ def candidate_roots(graph: nx.Graph, bins: dict[str, int]) -> list[str]:
     )[:12]
 
 
+def dataset_roots(
+    graph: nx.Graph,
+    bins: dict[str, int],
+    values: dict[str, float],
+    budget: int,
+    reference: str | None,
+    hub: str | None,
+    *,
+    star: bool,
+) -> list[str]:
+    fixed = (hub or reference) if star else reference
+    if fixed:
+        return [fixed]
+    if not star:
+        return candidate_roots(graph, bins)
+    quota = budget / len(set(bins.values()))
+    # Rank candidates by the affinity coverage of their direct spokes.
+    return sorted(
+        graph,
+        key=lambda key: (
+            coverage([key, *graph[key]], bins, values, quota),
+            graph.degree(key, weight="score"),
+            key,
+        ),
+        reverse=True,
+    )[:12]
+
+
 def comparison_graph(
     graph: nx.Graph,
     base: Network,
@@ -496,6 +524,7 @@ def topology_proposals(
     diagnostics: dict | None = None,
     include_weak: bool = False,
 ) -> tuple[dict[str, Network], list[dict]]:
+    modes = tuple(modes)
     planner = Planner(base)
     planner.nodes = {node.ligand_id: node for node in poses}
     graph = candidate_graph(
@@ -508,14 +537,23 @@ def topology_proposals(
     if settings:
         bins = all_bins or {}
         values = affinity_values or {}
-        trial = [reference] if reference else candidate_roots(graph, bins)
-        initial, _ = select_subset(
-            graph,
-            trial,
-            bins,
-            values,
-            min(settings.ligand_budget, settings.transformation_budget + 1),
+        budget = min(settings.ligand_budget, settings.transformation_budget + 1)
+        star_only = modes == ("star",)
+        trial = dataset_roots(
+            graph, bins, values, budget, reference, hub, star=star_only
         )
+        try:
+            initial, _ = select_subset(
+                graph,
+                trial,
+                bins,
+                values,
+                budget,
+                star=star_only,
+                required=reference,
+            )
+        except ValueError:
+            initial = set()
         missing = set(bins.values()) - {bins[key] for key in initial if key in bins}
         if missing or len(initial) < 2:
             focus = {
@@ -537,11 +575,9 @@ def topology_proposals(
             hub_id = hub or reference
             if settings:
                 budget = min(settings.ligand_budget, settings.transformation_budget + 1)
-                roots = candidate_roots(graph, bins)
-                if reference:
-                    roots = [reference]
-                if mode == "star" and hub_id:
-                    roots = [hub_id]
+                roots = dataset_roots(
+                    graph, bins, values, budget, reference, hub, star=mode == "star"
+                )
                 ids, root = select_subset(
                     graph,
                     roots,
@@ -553,6 +589,12 @@ def topology_proposals(
                 )
                 if mode == "star":
                     hub_id = root
+                    row["star_hub"] = planner.nodes[root].display_name
+                    row["eligible_spokes"] = graph.degree(root)
+                    if len(ids) < 2 or not any(key in bins for key in ids):
+                        raise ValueError(
+                            f"Star hub {row['star_hub']} has no usable set of spokes at cutoff {base.minimum_score:.2f}."
+                        )
                 if len(ids) < 2 or not any(key in bins for key in ids):
                     raise ValueError(
                         "No connected set with usable affinity and acceptable mappings was found"

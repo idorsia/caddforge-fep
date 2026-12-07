@@ -15,6 +15,7 @@ from ..openfe_abfe.defaults import coerce_setting_value
 from ..openfe_abfe.settings_gui import _nullable, _unit, serial
 from .affinity import ValidationSettings
 from .planner import REQUIRED_OPENFE_VERSION, openfe_runtime
+from .proposals import TOPOLOGIES
 
 COMMON = {
     "protocol_repeats": ("Independent repeats per leg", None, 3),
@@ -41,6 +42,9 @@ class ManualPair(BaseModel):
     accept_weak: bool = False
 
 
+ValidationTopology = Literal["automatic", "star", "spanning_tree", "redundant", "lomap"]
+
+
 class RbfeConfig(BaseConfig):
     """Plan a network or execute a reviewed hybrid topology bundle."""
 
@@ -57,11 +61,27 @@ class RbfeConfig(BaseConfig):
     ] = "automatic"
     compare_topologies: bool = False
     validation_sdf: Path | None = Field(None, title="Affinity dataset (SDF)")
+    validation_topology: ValidationTopology | None = Field(
+        None,
+        title="Validation map topology",
+        description="Choose a topology before selecting compounds. Automatic compares all four.",
+        json_schema_extra={
+            "x-enum-labels": {
+                "automatic": "Automatic (compare four topologies)",
+                "__null": "Use planning preset",
+                **TOPOLOGIES,
+            }
+        },
+    )
     validation: ValidationSettings | None = Field(None, title="Experimental affinity")
     reference: str | None = Field(
         None, title="Reference (record number, name, or ligand ID)"
     )
-    star_hub: str | None = Field(None, title="Optional star hub override")
+    star_hub: str | None = Field(
+        None,
+        title="Star hub (record number, name, or ligand ID)",
+        description="Optional. Star planning uses the reference as hub when specified, or searches for one.",
+    )
     proposal_job_id: str | None = None
     manual_pairs: list[ManualPair] = Field(default_factory=list)
     allow_charge_change: bool | None = None
@@ -72,6 +92,11 @@ class RbfeConfig(BaseConfig):
     solvent_padding_nm: float | None = Field(None, gt=0)
     salt_molar: float = Field(0.15, ge=0)
     reuse_source_job_ids: list[str] = Field(default_factory=list, max_length=50)
+
+    @property
+    def dataset_topology(self) -> ValidationTopology | Literal["manual"]:
+        """Use the dataset-specific selection or the legacy planning mode."""
+        return self.validation_topology or self.planning_mode
 
     @model_validator(mode="after")
     def validate_inputs(self) -> RbfeConfig:
@@ -91,7 +116,7 @@ class RbfeConfig(BaseConfig):
                 or self.manual_pairs
             ):
                 raise ValueError("Start a new plan for an affinity dataset")
-            if self.planning_mode == "manual":
+            if self.dataset_topology == "manual":
                 raise ValueError(
                     "Choose an automatic topology to plan an affinity dataset"
                 )
