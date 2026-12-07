@@ -1053,6 +1053,8 @@ const buildCanvasEditor = (options = {}) => {
         group.classList.add("rbfe-link");
         group.classList.toggle("selected", selectedEdge);
         group.classList.toggle("proposed", !!newExtensionEdge);
+        group.classList.toggle("weak-mapping", options.directed && edge.score < state.network.minimum_score);
+        group.classList.toggle("unreviewed-mapping", !edge.weak_accepted);
         hitLine.classList.add("rbfe-link-hit");
         line.classList.add("rbfe-link-line");
       }

@@ -179,7 +179,7 @@ def test_workbench_compares_existing_draft_without_job(tmp_path, series, monkeyp
     replacement = ring_edges(series[1], series[2])
     base = Network(receptor_pdb="ATOM", nodes=series, edges=[old_edge])
 
-    def proposals(network, poses, *, reference, hub):
+    def proposals(network, poses, *, reference, hub, diagnostics, include_weak):
         assert [node.ligand_id for node in poses] == [node.ligand_id for node in series]
         assert hub == series[1].ligand_id
         star = network.model_copy(update={"edges": [replacement]})
@@ -207,3 +207,54 @@ def test_workbench_compares_existing_draft_without_job(tmp_path, series, monkeyp
         assert response.json()["variants"]["star"][0]["edge_id"] == replacement.edge_id
         assert client.get("/api/v1/jobs").json()["total"] == 0
     assert base.edges == [old_edge]
+
+
+@pytest.mark.skipif(
+    installed_openfe_version() != "1.13.0", reason="Requires qualified OpenFE"
+)
+def test_comparison_keeps_groups_and_reviewed_bridges(series, monkeypatch):
+    from cadd_fep.openfe_rbfe.proposals import topology_proposals
+
+    left = ring_edges(series[0], series[1])
+    right = ring_edges(series[2], series[3])
+    bridge = ring_edges(series[1], series[2], 0.32)
+    net = Network(receptor_pdb="ATOM", nodes=series, edges=[left, right])
+
+    monkeypatch.setattr(
+        Planner, "propose", lambda self, a, b: [bridge] if {a, b} == bridge.pair else []
+    )
+    diagnostics = {}
+    separate, rows = topology_proposals(net, series, diagnostics=diagnostics)
+    assert len(diagnostics["components"]) == 2
+    assert diagnostics["connecting_score"] == pytest.approx(0.32)
+    assert {edge.edge_id for edge in separate["spanning_tree"].edges} == {
+        left.edge_id,
+        right.edge_id,
+    }
+    relaxed, rows = topology_proposals(net, series, diagnostics={}, include_weak=True)
+    assert len(relaxed["spanning_tree"].edges) == 3
+    assert (
+        next(row for row in rows if row["topology"] == "spanning_tree")[
+            "unreviewed_weak"
+        ]
+        == 1
+    )
+    approved = net.model_copy(
+        update={
+            "edges": [left, right, bridge.model_copy(update={"weak_accepted": True})]
+        }
+    )
+    joined, rows = topology_proposals(approved, series, diagnostics={})
+    assert next(
+        edge for edge in joined["spanning_tree"].edges if edge.edge_id == bridge.edge_id
+    ).weak_accepted
+    assert (
+        next(row for row in rows if row["topology"] == "spanning_tree")[
+            "unreviewed_weak"
+        ]
+        == 0
+    )
+    assert (
+        "lacks eligible links"
+        in next(row for row in rows if row["topology"] == "star")["warnings"][0]
+    )

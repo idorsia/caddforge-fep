@@ -116,6 +116,7 @@ def open_saved(payload: DraftInputs) -> dict:
 class TopologyPreviewRequest(BaseModel):
     network: Network
     star_hub: str | None = None
+    include_weaker_links: bool = False
 
 
 @router.post("/compare")
@@ -130,16 +131,20 @@ def compare_topologies(payload: TopologyPreviewRequest) -> dict:
         if len(network.nodes) < 2:
             raise ValueError("Build or open a network with at least two ligands")
         hub = resolve_ligand(network.nodes, payload.star_hub)
+        diagnostics = {}
         options, summaries = topology_proposals(
             network,
             network.nodes,
             reference=network.reference_id,
             hub=hub,
+            diagnostics=diagnostics,
+            include_weak=payload.include_weaker_links,
         )
         eligible = [row for row in summaries if row["topology"] in options]
         recommendation = max(
             eligible,
             key=lambda row: (
+                -row.get("unreviewed_weak", 0),
                 row["cycle_coverage"],
                 row["weakest_score"],
                 -row["transformations"],
@@ -147,6 +152,7 @@ def compare_topologies(payload: TopologyPreviewRequest) -> dict:
             default=None,
         )
         return {
+            **diagnostics,
             "recommended": recommendation["topology"] if recommendation else None,
             "options": summaries,
             "variants": {

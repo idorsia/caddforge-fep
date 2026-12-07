@@ -160,6 +160,9 @@ export function mount(host, initial) {
           network.nodes.find(node => node.ligand_id === edge.source_id),
           network.nodes.find(node => node.ligand_id === edge.target_id),
         );
+        if (edge.score < network.minimum_score) {
+          text(inspector, edge.weak_accepted ? 'Below cutoff · reviewed' : 'Below cutoff · review before saving', 'strong');
+        }
         button('Inspect or replace mapping', () => inspectPair(edge.source_id, edge.target_id), inspector);
         if (edge.score < network.minimum_score && !edge.weak_accepted) {
           button('Accept weak mapping', () => {
@@ -332,6 +335,8 @@ export function mount(host, initial) {
         reviewSelection?.includes(edge.source_id) && reviewSelection?.includes(edge.target_id)).map(edge => edge.edge_id);
       if (!network.selected_edge_ids.length) throw new Error('Select at least one connected component to run.');
     } else network.selected_edge_ids = null;
+    const unreviewed = network.edges.filter(edge => edge.score < network.minimum_score && !edge.weak_accepted).length;
+    if (unreviewed) throw new Error(`Review the ${unreviewed} dashed mappings before saving. Select an edge to inspect or accept it.`);
     const result = await request('save', network);
     context.onChange({network_bundle: result.path, protein_pdb: null, ligand_sdfs: [],
                       input_networks: [], cofactor_sdfs: [], operation_mode: 'run', compare_topologies: false});
@@ -367,10 +372,13 @@ export function mount(host, initial) {
       node.layout_x = node.layout_y = null;
     }
     if (sample.network.topology === 'star') {
-      const hub = sample.network.edges[0]?.source_id;
+      const first = sample.network.edges[0];
+      const hub = first && [first.source_id, first.target_id].find(id =>
+        sample.network.edges.every(edge => edge.source_id === id || edge.target_id === id));
+
       const ordered = sample.network.nodes.filter(node => node.ligand_id !== hub);
       const center = sample.network.nodes.find(node => node.ligand_id === hub);
-      if (center && ordered.length) {
+      if (center && ordered.length && ordered.length === sample.network.edges.length) {
         const radius = Math.max(240, ordered.length * 42);
         center.layout_x = center.layout_y = radius + 130;
         ordered.forEach((node, index) => {
@@ -386,13 +394,13 @@ export function mount(host, initial) {
 
   function comparisonKey(network) {
     return JSON.stringify([network.nodes.map(node => [node.ligand_id, node.partial_charges]),
-      network.edges.map(edge => [edge.edge_id, edge.score]), network.reference_id,
+      network.edges.map(edge => [edge.edge_id, edge.score, edge.weak_accepted]), network.reference_id,
       network.reference_dg, network.minimum_score, network.allow_charge_change]);
   }
 
-  async function compareInEditor() {
+  async function compareInEditor(includeWeakerLinks = false) {
     const network = editor.getNetwork();
-    const result = await request('compare', {network, star_hub: comparisonHub || null});
+    const result = await request('compare', {network, star_hub: comparisonHub || null, include_weaker_links: includeWeakerLinks});
     resetComparison();
     topologyReport = result;
     comparisonBasis = comparisonKey(network);
@@ -464,6 +472,33 @@ export function mount(host, initial) {
     }
     const cards = document.createElement('div');
     cards.className = 'rbfe-proposal-cards';
+    const groupsAtCutoff = topologyReport.components;
+    if (groupsAtCutoff?.length > 1 || topologyReport.connecting_score != null) {
+      const explanation = document.createElement('div');
+      explanation.className = 'rbfe-comparison-explanation';
+      const cutoff = topologyReport.minimum_score.toFixed(2);
+      const connected = groupsAtCutoff.filter(group => group.length > 1);
+      const isolated = groupsAtCutoff.filter(group => group.length === 1).flat();
+      if (topologyReport.previewing_weaker_mappings) {
+        text(explanation, `Preview includes mappings down to ${topologyReport.connecting_score.toFixed(3)}. Dashed edges below ${cutoff} require individual review.`);
+        button('Preview approved mappings only', () => void work('Comparing approved mappings…', () => compareInEditor()), explanation);
+      } else {
+        if (groupsAtCutoff.length > 1) {
+          text(explanation, `At cutoff ${cutoff}: ${connected.map(group => group.length).join(' + ') || '0'} connected ligands${isolated.length ? ' · isolated: ' + isolated.join(', ') : ''}.`);
+        } else {
+          text(explanation, 'Reviewed mappings connect the network. Additional spokes are available for a star preview.');
+        }
+        if (topologyReport.connecting_score != null) {
+          const score = topologyReport.connecting_score.toFixed(3);
+          button(`Preview weaker links (down to ${score})`, () => void work(
+            'Comparing with weaker links…', () => compareInEditor(true)
+          ), explanation);
+        } else {
+          text(explanation, 'The tested mappings cannot connect these groups. Compare them separately or review potential intermediates.', 'small');
+        }
+      }
+      compare.append(explanation);
+    }
     compare.append(cards);
     const currentCard = button('Current network', () => {
       previewMode = null;
@@ -497,7 +532,9 @@ export function mount(host, initial) {
       card.setAttribute('aria-pressed', String(option.topology === previewMode));
       const available = previews.has(option.topology) || Boolean(option.artifact);
       card.disabled = !available;
-      text(card, available ? `${option.ligands} ligands · ${option.transformations} edges` : 'Unavailable', 'small');
+      const mapped = option.mapped_ligands ?? option.ligands;
+      const groups = option.mapped_components > 1 ? ` · ${option.mapped_components} groups` : '';
+      text(card, available ? `${mapped}/${option.ligands} mapped · ${option.transformations} edges${groups}` : 'Unavailable', 'small');
       if (!available && option.warnings.length) text(card, option.warnings[0], 'small');
     }
     const info = topologyReport.options.find(option => option.topology === previewMode);
@@ -558,7 +595,11 @@ export function mount(host, initial) {
       previewMode = null;
       setNetwork(copy, true);
       comparisonBasis = comparisonKey(copy.network);
-      status.textContent = 'Topology applied. Review and save the network before continuing.';
+      status.textContent = info.unreviewed_weak
+        ? 'Topology applied. Review the dashed weak mappings before saving.'
+        : info.mapped_components > 1 || info.mapped_ligands < info.ligands
+          ? 'Topology applied. Select the components to run before saving.'
+          : 'Topology applied. Review and save the network before continuing.';
       renderCompare();
     }, description, true);
     apply.disabled = applied;

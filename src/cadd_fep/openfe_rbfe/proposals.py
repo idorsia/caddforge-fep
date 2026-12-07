@@ -115,7 +115,12 @@ def shortlist(
 
 
 def candidate_graph(
-    planner: Planner, focus: set[str | None], limit: int = 8, *, expand: bool = False
+    planner: Planner,
+    focus: set[str | None],
+    limit: int = 8,
+    *,
+    expand: bool = False,
+    include_weak: bool = False,
 ) -> nx.Graph:
     from rdkit import DataStructs
 
@@ -139,18 +144,23 @@ def candidate_graph(
         pairs.update(tuple(sorted((source, target))) for _, target in targets[:limit])
         if not expand and source in focus:
             pairs.update(tuple(sorted((source, target))) for _, target in targets)
-    pairs.difference_update(
-        tuple(sorted(edge.pair))
-        for edge in planner.network.edges
-        if edge.score >= planner.network.minimum_score
-    )
+    for edge in planner.network.edges:
+        if edge.pair <= graph.nodes and (
+            edge.score >= planner.network.minimum_score or edge.weak_accepted
+        ):
+            graph.add_edge(edge.source_id, edge.target_id, score=edge.score, edge=edge)
+            pairs.discard(tuple(sorted(edge.pair)))
     if pairs:
         report_stage(
             "Expand candidate mappings" if expand else "Score candidate mappings",
             total=len(pairs),
         )
     for index, pair in enumerate(sorted(pairs), 1):
-        for edge in planner.candidates([pair]):
+        choices = planner.propose(*pair)
+        if choices and (
+            include_weak or choices[0].score >= planner.network.minimum_score
+        ):
+            edge = choices[0]
             graph.add_edge(edge.source_id, edge.target_id, score=edge.score, edge=edge)
         report_advance(index)
     return graph
@@ -252,29 +262,31 @@ def native_edges(
     from gufe import AtomMapper
 
     openfe = openfe_runtime()
-    from .network import edge_id
-    from .planner import component, validate_mapping
+    from .planner import component
 
     class CachedMapper(AtomMapper):
+        def __init__(self, edges):
+            self.edges = edges
+            self.mappings = {}
+            for source, target, pairs in edges:
+                self.mappings[source, target] = dict(pairs)
+                self.mappings[target, source] = {b: a for a, b in pairs}
+
         @classmethod
         def _defaults(cls):
             return {}
 
         def _to_dict(self):
-            return {}
+            return {"edges": self.edges}
 
         @classmethod
         def _from_dict(cls, dct):
-            return cls()
+            return cls(**dct)
 
         def suggest_mappings(self, a, b):
-            if not graph.has_edge(a.name, b.name):
-                return
-            edge = graph[a.name][b.name]["edge"]
-            mapping = edge.atom_map
-            if a.name != edge.source_id:
-                mapping = {target: source for source, target in mapping.items()}
-            yield openfe.LigandAtomMapping(a, b, mapping)
+            mapping = self.mappings.get((a.name, b.name))
+            if mapping:
+                yield openfe.LigandAtomMapping(a, b, mapping)
 
     def score(mapping):
         return graph[mapping.componentA.name][mapping.componentB.name]["score"]
@@ -282,7 +294,12 @@ def native_edges(
     ligands = [component(planner.nodes[key]) for key in sorted(graph)]
     for ligand in ligands:
         planner.native.setdefault(ligand.name, ligand)
-    mapper = CachedMapper()
+    mapper = CachedMapper(
+        sorted(
+            (edge.source_id, edge.target_id, sorted(edge.atom_map.items()))
+            for _, _, edge in graph.edges(data="edge")
+        )
+    )
     native = openfe.ligand_network_planning
     if mode == "star":
         central = next(node for node in ligands if node.name == hub)
@@ -302,40 +319,23 @@ def native_edges(
             ligands,
             mapper,
             score,
-            distance_cutoff=1 - max(1e-6, planner.network.minimum_score),
+            distance_cutoff=1
+            - max(
+                1e-6,
+                math.nextafter(
+                    min(score for _, _, score in graph.edges(data="score")), 0
+                ),
+            ),
             require_cycle_covering=True,
         )
-    edges = []
-    for mapping in result.edges:
-        a, b = mapping.componentA.name, mapping.componentB.name
-        previous = graph[a][b]["edge"]
-        if mode != "star" or previous.source_id == hub:
-            edges.append(previous)
-            continue
-        a, b = previous.target_id, previous.source_id
-        indices = {target: source for source, target in previous.atom_map.items()}
-        validate_mapping(
-            planner.nodes[a],
-            planner.nodes[b],
-            indices,
-            planner.network.allow_charge_change,
-        )
-        edge = Edge(
-            edge_id=edge_id(a, b, indices),
-            source_id=a,
-            target_id=b,
-            atom_map=indices,
-            score=previous.score,
-        )
-        edge.score = planner.score_existing(edge)
-        if edge.score < planner.network.minimum_score:
-            raise ValueError(
-                "An outgoing spoke did not pass the mapping score threshold"
-            )
-        edges.append(edge)
-    return sorted(
-        {edge.edge_id: edge for edge in edges}.values(), key=lambda e: e.edge_id
-    )
+    # Topology is undirected; keep the original mapping direction and identity.
+    edges = {
+        graph[mapping.componentA.name][mapping.componentB.name]["edge"].edge_id: graph[
+            mapping.componentA.name
+        ][mapping.componentB.name]["edge"]
+        for mapping in result.edges
+    }
+    return [edges[key] for key in sorted(edges)]
 
 
 def bounded_edges(
@@ -423,6 +423,66 @@ def candidate_roots(graph: nx.Graph, bins: dict[str, int]) -> list[str]:
     )[:12]
 
 
+def comparison_graph(
+    graph: nx.Graph,
+    base: Network,
+    diagnostics: dict,
+    include_weak: bool,
+    hub: str | None,
+) -> nx.Graph:
+    """Keep approved connectivity, optionally previewing the highest viable weaker cutoff."""
+    accepted = graph.copy()
+    accepted.remove_edges_from(
+        (a, b)
+        for a, b, edge in graph.edges(data="edge")
+        if edge.score < base.minimum_score and not edge.weak_accepted
+    )
+    groups = sorted(
+        nx.connected_components(accepted), key=lambda group: (-len(group), min(group))
+    )
+    labels = {node.ligand_id: node.display_name for node in base.nodes}
+    diagnostics["components"] = [
+        [labels[key] for key in sorted(group)] for group in groups
+    ]
+    diagnostics["minimum_score"] = base.minimum_score
+    if not nx.is_connected(graph):
+        return accepted
+
+    # Use the strongest feasible bottleneck, either to connect groups or to
+    # complete a star once reviewed mappings already connect the whole set.
+    for _, _, data in graph.edges(data=True):
+        edge = data["edge"]
+        data["connectivity_score"] = (
+            max(edge.score, base.minimum_score) if edge.weak_accepted else edge.score
+        )
+    if len(groups) > 1:
+        tree = nx.maximum_spanning_tree(graph, weight="connectivity_score")
+        floor = min(data["connectivity_score"] for _, _, data in tree.edges(data=True))
+    else:
+        hubs = [hub] if hub is not None else list(graph)
+        if any(accepted.degree(key) == len(graph) - 1 for key in hubs):
+            return accepted
+        floor = max(
+            (
+                min(data["connectivity_score"] for data in graph[key].values())
+                for key in hubs
+                if graph.degree(key) == len(graph) - 1
+            ),
+            default=None,
+        )
+        if floor is None:
+            return accepted
+    diagnostics["connecting_score"] = floor
+    if include_weak:
+        accepted.add_edges_from(
+            (a, b, data)
+            for a, b, data in graph.edges(data=True)
+            if data["score"] >= floor
+        )
+        diagnostics["previewing_weaker_mappings"] = True
+    return accepted
+
+
 def topology_proposals(
     base: Network,
     poses: list[Ligand],
@@ -433,13 +493,18 @@ def topology_proposals(
     all_bins: dict[str, int] | None = None,
     affinity_values: dict[str, float] | None = None,
     modes: Iterable[str] = TOPOLOGIES,
+    diagnostics: dict | None = None,
+    include_weak: bool = False,
 ) -> tuple[dict[str, Network], list[dict]]:
     planner = Planner(base)
     planner.nodes = {node.ligand_id: node for node in poses}
-    graph = candidate_graph(planner, {reference, hub})
-    for edge in base.edges:
-        if edge.score >= base.minimum_score and edge.pair <= graph.nodes:
-            graph.add_edge(edge.source_id, edge.target_id, score=edge.score, edge=edge)
+    graph = candidate_graph(
+        planner, {reference, hub}, include_weak=diagnostics is not None
+    )
+    if diagnostics is not None:
+        graph = comparison_graph(
+            graph, base, diagnostics, include_weak, hub or reference
+        )
     if settings:
         bins = all_bins or {}
         values = affinity_values or {}
@@ -494,24 +559,52 @@ def topology_proposals(
                     )
             else:
                 ids = set(graph)
-                hub_id = hub_id or min(ids, key=lambda key: (-graph.degree(key), key))
             subgraph = graph.subgraph(ids).copy()
-            if not nx.is_connected(subgraph):
-                sizes = sorted(
-                    map(len, nx.connected_components(subgraph)), reverse=True
-                )
+            partitions = sorted(
+                nx.connected_components(subgraph),
+                key=lambda group: (-len(group), min(group)),
+            )
+            if len(partitions) > 1 and diagnostics is None:
                 raise ValueError(
-                    f"Acceptable mappings form disconnected groups of sizes {sizes}"
+                    f"Acceptable mappings form disconnected groups of sizes {[len(group) for group in partitions]}"
                 )
-            try:
-                preferred = native_edges(planner, subgraph, mode, hub_id)
-            except (ValueError, RuntimeError, nx.NetworkXException):
-                if not settings or mode not in {"redundant", "lomap"}:
-                    raise
-                preferred = []
-                row["warnings"].append(
-                    f"The full {TOPOLOGIES[mode]} design was infeasible. The preview uses a connected backbone with feasible short cycles."
+            preferred = []
+            for group in partitions:
+                if len(group) == 1:
+                    continue
+                part = subgraph.subgraph(group)
+                chosen_hub = (
+                    hub_id
+                    if hub_id in part
+                    else min(
+                        part,
+                        key=lambda key: (
+                            -part.degree(key),
+                            -part.degree(key, weight="score"),
+                            key,
+                        ),
+                    )
                 )
+                if mode == "star" and part.degree(chosen_hub) < len(part) - 1:
+                    missing = [
+                        planner.nodes[key].display_name
+                        for key in sorted(part)
+                        if key != chosen_hub and not part.has_edge(chosen_hub, key)
+                    ]
+                    shown = ", ".join(missing[:5]) + (
+                        f" and {len(missing) - 5} others" if len(missing) > 5 else ""
+                    )
+                    raise ValueError(
+                        f"Star hub {planner.nodes[chosen_hub].display_name} lacks eligible links to {shown}."
+                    )
+                try:
+                    preferred.extend(native_edges(planner, part, mode, chosen_hub))
+                except (ValueError, RuntimeError, nx.NetworkXException):
+                    if not settings or mode not in {"redundant", "lomap"}:
+                        raise
+                    row["warnings"].append(
+                        f"The full {TOPOLOGIES[mode]} design was infeasible. The preview uses a connected backbone with feasible short cycles."
+                    )
             if settings and mode in {"redundant", "lomap"}:
                 edges, covered = bounded_edges(
                     subgraph,
@@ -537,13 +630,31 @@ def topology_proposals(
                     "validation": settings or base.validation,
                 }
             )
-            if len(components(network)) != 1 or not network.edges:
+            mapped = nx.Graph(
+                (edge.source_id, edge.target_id) for edge in network.edges
+            )
+            if not network.edges or (
+                diagnostics is None and len(components(network)) != 1
+            ):
                 raise ValueError("This topology did not produce a connected network")
+            if diagnostics is not None and len(components(network)) != len(partitions):
+                raise ValueError("This topology could not connect every mapped group")
+            unreviewed = sum(
+                edge.score < network.minimum_score and not edge.weak_accepted
+                for edge in network.edges
+            )
+            if unreviewed:
+                row["warnings"].append(
+                    f"{unreviewed} mappings below the cutoff require individual review before saving."
+                )
             row.update(
                 ligands=len(ids),
                 transformations=len(network.edges),
                 weakest_score=min(edge.score for edge in network.edges),
                 cycle_coverage=len(covered),
+                mapped_ligands=len(mapped),
+                mapped_components=nx.number_connected_components(mapped),
+                unreviewed_weak=unreviewed,
                 bins=dict(Counter(bins[key] for key in ids if key in bins)),
                 available_bins=dict(Counter(bins.values())),
             )
@@ -571,8 +682,9 @@ def topology_proposals(
                 row["warnings"].append(
                     f"{len(ids) - len(covered)} ligands lack a closure cycle"
                 )
-            distance = nx.diameter(
-                nx.Graph((e.source_id, e.target_id) for e in network.edges)
+            distance = max(
+                nx.diameter(mapped.subgraph(group))
+                for group in nx.connected_components(mapped)
             )
             row["longest_shortest_path"] = distance
             if distance > 6:
