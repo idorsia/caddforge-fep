@@ -386,9 +386,47 @@ def test_forced_dataset_star_selects_spokes_before_publishing(
     assert len(network.edges) == 1
     assert network.reference_id in network.edges[0].pair
     assert network.topology == "star"
+    assert network.receptor_filename == receptor.name
     assert (
         config.model_copy(
             update={"validation_topology": None, "planning_mode": "star"}
         ).dataset_topology
         == "star"
     )
+
+    from cadd_fep.openfe_rbfe import gui, workflow
+    from caddforge.core.job import Job
+
+    job = Job("reviewed-rbfe", "rbfe", backend="local", run_directory=tmp_path / "run")
+    run_config = RbfeConfig(network_bundle=outputs["network_bundle"])
+    receptor_text = receptor.read_text()
+    receptor.unlink()
+    path.unlink()
+    summary = gui.review(run_config)["rows"]
+    assert summary["Prepared receptor"] == receptor.name
+    assert summary["Ligand sources"] == path.name
+    assert summary["Ligands selected"] == "2 of 2"
+    assert "Ligand 1 (dataset.sdf, record 1)" in summary["Selected ligand poses"]
+
+    legacy = tmp_path / "legacy.zip"
+    save_bundle(network.model_copy(update={"receptor_filename": None}), legacy)
+    assert gui.review(RbfeConfig(network_bundle=legacy))["rows"][
+        "Prepared receptor"
+    ] == ("Embedded receptor")
+
+    gui.retain(run_config, job)
+    outputs["network_bundle"].unlink()
+
+    def inspect_tasks(parent, tasks, final, **options):
+        preparation = tasks[0].run
+        retained = load_bundle(preparation.bundle)
+        assert retained.receptor_pdb == receptor_text
+        assert retained.selected_ligands == network.selected_ligands
+        sampling = [task.run for task in tasks[1:]]
+        assert {sample.edge for sample in sampling} == {network.edges[0].edge_id}
+        assert {sample.leg for sample in sampling} == {"complex", "solvent"}
+        assert len(sampling) == summary["Sampling tasks"]
+        return parent
+
+    monkeypatch.setattr(workflow, "submit_task_graph", inspect_tasks)
+    assert workflow.RbfeWorkflow(run_config).submit_prepared_job(job) is job

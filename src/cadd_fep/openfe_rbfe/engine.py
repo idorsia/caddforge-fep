@@ -36,15 +36,8 @@ def prepare(
     protein_path.write_text(network.receptor_pdb)
     protein = openfe.ProteinComponent.from_pdb_file(protein_path)
     solvent = openfe.SolventComponent(ion_concentration=config.salt_molar * unit.molar)
-    used = {
-        node
-        for edge in network.selected_edges
-        for node in (edge.source_id, edge.target_id)
-    }
     all_nodes = {
-        n.ligand_id: n
-        for n in [*network.cofactors, *network.nodes]
-        if n.ligand_id in used or n in network.cofactors
+        n.ligand_id: n for n in [*network.cofactors, *network.selected_ligands]
     }
     nodes = {key: component(node) for key, node in all_nodes.items()}
     settings = native_settings(config.settings_overrides)

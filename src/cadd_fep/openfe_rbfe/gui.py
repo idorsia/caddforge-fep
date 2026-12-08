@@ -434,12 +434,21 @@ def review(config: RbfeConfig) -> dict:
     rows["Sampling tasks"] = 2 * repeat * len(network.selected_edges)
     if network.validation and network.topology in TOPOLOGIES:
         rows["Validation map topology"] = TOPOLOGIES[network.topology]
-    ligands = {
-        key
-        for edge in network.selected_edges
-        for key in (edge.source_id, edge.target_id)
-    }
+    ligands = network.selected_ligands
+    rows["Reviewed network"] = config.network_bundle.name
+    rows["Prepared receptor"] = network.receptor_filename or "Embedded receptor"
     rows["Ligands selected"] = f"{len(ligands)} of {len(network.nodes)}"
+    sources = sorted({node.source_key for node in ligands})
+    extra_sources = f" and {len(sources) - 10} more" if len(sources) > 10 else ""
+    rows["Ligand sources"] = ", ".join(sources[:10]) + extra_sources
+    extra_ligands = f" and {len(ligands) - 10} more" if len(ligands) > 10 else ""
+    rows["Selected ligand poses"] = (
+        ", ".join(
+            f"{node.display_name} ({node.source_key}, record {node.source_record_index})"
+            for node in ligands[:10]
+        )
+        + extra_ligands
+    )
     if config.reuse_source_job_ids:
         rows["Reuse sources"] = ", ".join(config.reuse_source_job_ids)
     return {"rows": rows, "warnings": warnings}
@@ -587,12 +596,18 @@ def tool_spec() -> GuiToolSpec:
         "Free energy",
         "network",
         groups=(
-            GuiFieldGroup("Prepared structures", ("protein_pdb",), step="inputs"),
+            GuiFieldGroup(
+                "Prepared structures for a new network",
+                ("protein_pdb",),
+                step="inputs",
+                show_when={"network_bundle": None},
+            ),
             GuiFieldGroup(
                 "Cofactors and networks",
                 ("cofactor_sdfs", "input_networks"),
                 step="inputs",
                 advanced=True,
+                show_when={"network_bundle": None},
             ),
             GuiFieldGroup(
                 "Solvation",
@@ -626,6 +641,12 @@ def tool_spec() -> GuiToolSpec:
                         ),
                         step="inputs",
                         description="Use one comparable assay and prepared poses in the receptor coordinate frame. Choose Star to select only compounds that map directly to the hub.",
+                    ),
+                    GuiFieldGroup(
+                        "Saved network",
+                        ("network_bundle",),
+                        step="inputs",
+                        description="Select a reviewed network bundle. It opens automatically in Network and includes the receptor and ligand poses.",
                     ),
                 ),
             ),

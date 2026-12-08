@@ -69,7 +69,9 @@ def _planning_inputs(config, base: Network | None = None) -> tuple[Network, set[
         ):
             raise ValueError("Supply a prepared PDB containing protein coordinates")
         supplied = Network(
-            receptor_pdb=receptor, cofactors=read_ligands(config.cofactor_sdfs)
+            receptor_pdb=receptor,
+            receptor_filename=config.protein_pdb.name,
+            cofactors=read_ligands(config.cofactor_sdfs),
         )
         base = combine(base, supplied) if base is not None else supplied
     if base is not None:

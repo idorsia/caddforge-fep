@@ -334,6 +334,8 @@ def aggregate(
                 "smiles": n.canonical_smiles,
                 "charge": n.formal_charge,
                 "depiction_path": f"ligands/{n.ligand_id}.png",
+                "layout_x": n.layout_x,
+                "layout_y": n.layout_y,
                 "experimental_dg": n.affinity.dg if n.affinity else None,
                 "reference": n.ligand_id in references
                 or n.ligand_id == network.reference_id,

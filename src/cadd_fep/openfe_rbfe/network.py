@@ -8,7 +8,7 @@ import math
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 from caddforge.core.compression import smart_open
 from pydantic import BaseModel, Field, FiniteFloat, model_validator
@@ -185,6 +185,7 @@ class Network(BaseModel):
         "openfe-relative-hybrid-topology"
     )
     receptor_pdb: str
+    receptor_filename: str | None = Field(None, max_length=255)
     cofactors: list[Ligand] = Field(default_factory=list, max_length=12)
     nodes: list[Ligand] = Field(default_factory=list, max_length=MAX_LIGANDS)
     edges: list[Edge] = Field(default_factory=list, max_length=MAX_EDGES)
@@ -246,6 +247,15 @@ class Network(BaseModel):
             edge for edge in self.edges if edge.edge_id in set(self.selected_edge_ids)
         ]
 
+    @property
+    def selected_ligands(self) -> list[Ligand]:
+        identifiers = {
+            key
+            for edge in self.selected_edges
+            for key in (edge.source_id, edge.target_id)
+        }
+        return [node for node in self.nodes if node.ligand_id in identifiers]
+
     @model_validator(mode="after")
     def validate_graph(self) -> Network:
         nodes = {node.ligand_id for node in self.nodes}
@@ -305,15 +315,18 @@ def save_bundle(network: Network, path: Path) -> None:
 
 
 def load_bundle(path: Path) -> Network:
-    with ZipFile(path) as archive:
-        if sorted(archive.namelist()) != ["network.json", "sha256"]:
-            raise ValueError("Expected a CADDForge hybrid RBFE bundle")
-        if (
-            archive.getinfo("network.json").file_size > MAX_NETWORK_BYTES
-            or archive.getinfo("sha256").file_size != 64
-        ):
-            raise ValueError("Invalid hybrid RBFE bundle size")
-        data = archive.read("network.json")
-        if digest(data) != archive.read("sha256").decode("ascii"):
-            raise ValueError("Network checksum verification failed")
+    try:
+        with ZipFile(path) as archive:
+            if sorted(archive.namelist()) != ["network.json", "sha256"]:
+                raise ValueError("Expected a CADDForge hybrid RBFE bundle")
+            if (
+                archive.getinfo("network.json").file_size > MAX_NETWORK_BYTES
+                or archive.getinfo("sha256").file_size != 64
+            ):
+                raise ValueError("Invalid hybrid RBFE bundle size")
+            data = archive.read("network.json")
+            if digest(data) != archive.read("sha256").decode("ascii"):
+                raise ValueError("Network checksum verification failed")
+    except BadZipFile as error:
+        raise ValueError("Expected a CADDForge hybrid RBFE bundle") from error
     return Network.model_validate_json(data)

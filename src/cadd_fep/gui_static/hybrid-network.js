@@ -1,5 +1,5 @@
 /** Interactive hybrid RBFE editor using the shared FEP network canvas. */
-import { buildCanvasEditor } from './rbfe-network.js';
+import { buildNetworkCanvas } from '../../assets/network-canvas.js';
 import { createMappingViewer } from './rbfe-mapping-view.js';
 
 const endpoint = '/api/v1/ext/fep/rbfe/network';
@@ -12,7 +12,8 @@ export function mount(host, initial) {
   let topologyReport = null, previewMode = null, previewCanvas = null;
   let comparisonHub = '', publishedComparison = false, comparisonBasis = '';
   let connectionSuggestions = null, connectionsBasis = '', reviewingWeak = false;
-  let datasetPreview = null, appliedDataset = null;
+  let datasetPreview = null, appliedDataset = null, attachedBundle = null;
+  let attachmentError = '';
   const previews = new Map();
   const similarities = new Map();
   const storageKey = `caddforge:hybrid-rbfe:${window.__BASE_PATH__ || ''}:${initial.draftId}`;
@@ -85,13 +86,14 @@ export function mount(host, initial) {
     });
   }
 
-  function setDirty(value) {
+  function setDirty(value, patch) {
     dirty = value;
-    context.setDirty(value);
+    context.setDirty(value, patch);
     save.disabled = busy || !editor.getNetwork() || !dirty || previewMode !== null;
     try {
       if (value) localStorage.setItem(storageKey, JSON.stringify({
         network: editor.getNetwork(), reviewSelection, appliedDataset,
+        inputBasis: sourceBasis(),
       }));
       else localStorage.removeItem(storageKey);
     } catch {
@@ -328,14 +330,6 @@ export function mount(host, initial) {
     renderCompare();
     status.textContent = network ? 'Review the updated network.' : 'Review the proposed network.';
   }));
-  const open = button('Open saved network', () => void work('Opening network…', async () => {
-    const saved = await request('open', inputs());
-    resetComparison();
-    setNetwork(saved, false);
-    renderCompare();
-    status.textContent = 'Network opened.';
-  }));
-
   const save = button('Save network', () => void work('Validating network…', async () => {
     const network = {...editor.getNetwork()};
     if (groups.length > 1) {
@@ -350,15 +344,17 @@ export function mount(host, initial) {
       throw new Error('Accept the listed weak mappings or remove them from the network before saving.');
     }
     const result = await request('save', network);
-    context.onChange({network_bundle: result.path, protein_pdb: null, ligand_sdfs: [],
-                      input_networks: [], cofactor_sdfs: [], operation_mode: 'run', compare_topologies: false,
-                      validation_sdf: null});
+    attachedBundle = result.path;
+    attachmentError = '';
     if (appliedDataset) {
       appliedDataset = null;
       rememberPreview(null);
       resetComparison();
     }
-    setDirty(false);
+    setDirty(false, {
+      network_bundle: result.path, protein_pdb: null, ligand_sdfs: [], input_networks: [],
+      cofactor_sdfs: [], operation_mode: 'run', compare_topologies: false, validation_sdf: null,
+    });
     renderCompare();
     status.textContent = 'Reviewed network saved.';
   }), toolbar, true);
@@ -384,7 +380,7 @@ export function mount(host, initial) {
       return;
     }
     if (!previewCanvas) {
-      previewCanvas = buildCanvasEditor({hostManaged: true, directed: true, readOnly: true});
+      previewCanvas = buildNetworkCanvas({hostManaged: true, directed: true, readOnly: true});
       graphHost.append(previewCanvas.root);
     }
     const sample = structuredClone(candidate);
@@ -547,6 +543,12 @@ export function mount(host, initial) {
       : 'No connected alternatives found with the current mapping settings.';
   }
 
+  function sourceBasis() {
+    const {network_bundle, protein_pdb, ligand_sdfs, cofactor_sdfs, input_networks} = inputs();
+    return JSON.stringify([network_bundle, protein_pdb, ligand_sdfs, cofactor_sdfs, input_networks,
+      context.config.validation_sdf || null]);
+  }
+
   function datasetInputs(config = context.config) {
     return {
       validation_sdf: config.validation_sdf, protein_pdb: config.protein_pdb,
@@ -603,16 +605,21 @@ export function mount(host, initial) {
   function renderCompare() {
     compare.replaceChildren();
     renderConnections();
-    const dataset = Boolean(context.config.validation_sdf);
-    build.hidden = open.hidden = dataset;
+    const dataset = Boolean(context.config.validation_sdf && !attachedBundle);
+    build.hidden = dataset;
     fields.hidden = dataset;
     const active = previews.get(previewMode);
     graphHost.hidden = dataset && !active && !appliedDataset;
     search.hidden = filter.hidden = dataset && !appliedDataset;
     save.hidden = dataset && !appliedDataset;
     showNetworkPreview(active);
-    build.disabled = open.disabled = Boolean(active);
+    build.disabled = Boolean(active) || Boolean(attachmentError);
     save.disabled = busy || !dirty || Boolean(active);
+    if (attachmentError) {
+      text(compare, attachmentError);
+      button('Back to Inputs', () => context.goToInputs(), compare);
+      return;
+    }
     if (dataset && !datasetPreview) {
       const topology = context.config.validation_topology ?? context.config.planning_mode ?? 'automatic';
       const labels = {star: 'Star', spanning_tree: 'Minimal spanning tree', redundant: 'Minimal redundant', lomap: 'LOMAP'};
@@ -827,8 +834,7 @@ export function mount(host, initial) {
   planningSelect.onchange = () => context.onChange({planning_mode: planningSelect.value});
   planningLabel.append(planningSelect);
   options.append(planningLabel);
-  for (const [key, title] of [['network_bundle', 'Saved network'],
-                             ['allow_charge_change', 'Allow corrected ±1 charge changes'],
+  for (const [key, title] of [['allow_charge_change', 'Allow corrected ±1 charge changes'],
                              ['minimum_mapping_score', 'Minimum automatic mapping score']]) {
     const container = document.createElement('div');
     options.append(container);
@@ -843,7 +849,7 @@ export function mount(host, initial) {
     }));
   }
   fields.append(options);
-  const editor = buildCanvasEditor({
+  const editor = buildNetworkCanvas({
     hostManaged: true, fullscreenTarget: root, inspect: inspector, directed: true,
     filter(node) {
       return (filter.value === '' || groups[Number(filter.value)]?.includes(node.ligand_id))
@@ -872,7 +878,7 @@ export function mount(host, initial) {
       selectedEdge = edge;
       inspect();
     },
-    request(_url, options) { return request('mappings', JSON.parse(options.body)); },
+    scoreEdge: pair => request('mappings', pair),
     chooseMapping(payload) {
       choices = payload.choices;
       status.textContent = choices.length ? 'Choose a mapping.' : 'No viable direct mapping.';
@@ -885,31 +891,44 @@ export function mount(host, initial) {
   host.replaceChildren(root);
   renderCompare();
   async function loadReview() {
+    const bundle = context.config.network_bundle;
+    if (!dirty && bundle) {
+      try {
+        const saved = await request('open', {network_bundle: bundle});
+        if (context.signal.aborted || context.config.network_bundle !== bundle) return;
+        attachedBundle = bundle;
+        setNetwork(saved, false);
+        status.textContent = 'Saved network opened.';
+      } catch (error) {
+        if (context.signal.aborted) return;
+        attachmentError = error.message || 'The saved network could not be opened.';
+        renderCompare();
+        throw error;
+      }
+    }
     if (context.config.proposal_job_id) {
       topologyReport = await request('proposals', {job_id: context.config.proposal_job_id});
       publishedComparison = true;
-    }
-    if (!dirty && context.config.network_bundle) {
-      setNetwork(await request('open', inputs()), false);
     }
     renderCompare();
   }
   try {
     const previous = JSON.parse(localStorage.getItem(storageKey) || 'null');
     const basis = JSON.stringify(datasetInputs());
-    if (previous?.network && (!previous.appliedDataset || previous.appliedDataset === basis)) {
+    if (previous?.network && (!previous.inputBasis || previous.inputBasis === sourceBasis())
+        && (!previous.appliedDataset || previous.appliedDataset === basis)) {
       appliedDataset = previous.appliedDataset || null;
       setNetwork(previous, true);
       reviewSelection = previous.reviewSelection;
       renderCompare();
       inspect();
-    } else if (previous?.appliedDataset) {
+    } else if (previous?.network) {
       setDirty(false);
     }
     const inProgress = JSON.parse(sessionStorage.getItem(previewKey) || 'null');
     if (context.config.validation_sdf && inProgress?.basis === basis) {
       void work('Opening validation maps…', () => generateDatasetPreview(inProgress));
-    } else if (!context.config.validation_sdf && (context.config.proposal_job_id || (!dirty && context.config.network_bundle))) {
+    } else if (context.config.proposal_job_id || (!dirty && context.config.network_bundle && !context.config.validation_sdf)) {
       void work('Opening reviewed network…', loadReview);
     }
   } catch { /* A corrupt browser draft has no scientific effect. */ }

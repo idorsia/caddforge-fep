@@ -292,6 +292,7 @@ def combine(base: Network, incoming: Network) -> Network:
     return Network.model_validate(
         {
             **base.model_dump(),
+            "receptor_filename": base.receptor_filename or incoming.receptor_filename,
             "nodes": list(nodes.values()),
             "edges": list(edges.values()),
             "selected_edge_ids": None,
