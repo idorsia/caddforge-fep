@@ -4,11 +4,15 @@ from __future__ import annotations
 
 
 def picture(node, mapping=(), *, png: bool = False) -> str | bytes:
+    return molecule_picture(node.molecule(), mapping, png=png)
+
+
+def molecule_picture(mol, mapping=(), *, png: bool = False) -> str | bytes:
+    """Render a supplied RDKit molecule using the common network depiction style."""
     from rdkit import Chem
     from rdkit.Chem import rdDepictor
     from rdkit.Chem.Draw import rdMolDraw2D
 
-    mol = node.molecule()
     if not mapping:
         mol = Chem.RemoveHs(mol)
     rdDepictor.Compute2DCoords(mol)

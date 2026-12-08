@@ -9,6 +9,7 @@ import shutil
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from importlib import metadata
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +46,12 @@ from .openfe_rbfe.gui import router as hybrid_router, tool_spec as hybrid_tool_s
 from .openfe_abfe.defaults import DEFAULT_PROTOCOL_REPEATS, configure_protocol_settings
 from .openfe_abfe.gui import tool_spec as abfe_tool_spec
 from .openfe_abfe.workflow import OpenfeAbfeConfig, OpenfeAbfeWorkflow
+from .openfe_rbfe_septop.analysis import (
+    EDGE_PREVIEW,
+    PREVIEW_LIGANDS,
+    depiction_name,
+    edge_preview,
+)
 from .openfe_rbfe_septop.workflow import (
     OpenfeRbfeSeptopConfig,
     OpenfeRbfeSeptopWorkflow,
@@ -685,11 +692,17 @@ def _summary_text_for_network(network: RbfeNetworkModel) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _edge_results_by_id(edge_records_path: Path | None) -> dict[str, dict[str, Any]]:
+def _edge_results_by_id(
+    edge_records_path: Path | None, *, committed_only: bool = False
+) -> dict[str, dict[str, Any]]:
     if edge_records_path is None or not edge_records_path.exists():
         return {}
     results: dict[str, dict[str, Any]] = {}
-    for record_dir in edge_records_path.iterdir():
+    directories = edge_records_path.iterdir()
+    legacy_bytes = 32 * 1024 * 1024
+    if committed_only:
+        directories = islice(directories, 4000)
+    for record_dir in directories:
         if not record_dir.is_dir():
             continue
         record_path = record_dir / "record.json"
@@ -697,12 +710,44 @@ def _edge_results_by_id(edge_records_path: Path | None) -> dict[str, dict[str, A
         if not record_path.exists() or not results_path.exists():
             continue
         try:
+            preview_path = record_dir / EDGE_PREVIEW
+            read_preview = committed_only and preview_path.is_file()
+            source = preview_path if read_preview else results_path
+            if committed_only:
+                marker = record_dir / "completed.marker"
+                if not marker.is_file() or not all(
+                    path.resolve().is_relative_to(edge_records_path)
+                    for path in (record_path, source, marker)
+                ):
+                    continue
+                max_source_bytes = 8 * 1024 if read_preview else 16 * 1024 * 1024
+                source_bytes = source.stat().st_size
+                if record_path.stat().st_size > 64 * 1024 or source_bytes > max_source_bytes:
+                    continue
+                if not read_preview:
+                    if source_bytes > legacy_bytes:
+                        continue
+                    legacy_bytes -= source_bytes
             record = json.loads(record_path.read_text(encoding="utf-8"))
-            payload = json.loads(results_path.read_text(encoding="utf-8"))
-        except Exception:
+            if not isinstance(record, dict):
+                continue
+            edge_id = str(record.get("edge_id") or "").strip()
+            if not edge_id:
+                continue
+            if committed_only and str(record.get("status", "")).lower() not in {"completed", "reused"}:
+                continue
+            payload = json.loads(source.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
             continue
-        edge_id = str(record.get("edge_id") or "").strip()
-        if not edge_id:
+        if committed_only:
+            preview = payload if read_preview else edge_preview(payload)
+            if isinstance(preview, dict) and isinstance(preview.get("label"), str):
+                spread = preview.get("uncertainty")
+                results[edge_id] = {
+                    "label": preview["label"],
+                    "status": "Complete",
+                    "uncertainty": spread if isinstance(spread, (int, float)) and math.isfinite(spread) and spread >= 0 else None,
+                }
             continue
         summary = _summarize_openfe_results(payload)
         if summary is None:
@@ -1811,22 +1856,53 @@ def rbfe_workbench_analysis(job: Job, result: Result | None) -> dict[str, Any]:
     network = load_network(path)
     edge_records = result.paths.get("edge_records")
     directory = Path(edge_records).resolve() if edge_records else None
-    edge_results = _edge_results_by_id(directory) if directory is not None and root in directory.parents else {}
-    edge_results = {identifier: value for identifier, value in edge_results.items()
-                    if str(value.get("status", "")).lower() == "completed"
-                    and (Path(value["record_dir"]) / "completed.marker").is_file()
-                    and ("estimate" not in value or not isinstance(value["estimate"], float) or math.isfinite(value["estimate"]))}
-    nodes = network.nodes[:500]
-    ids = {node.ligand_id for node in nodes}
-    payload = {"nodes": [{"id": node.ligand_id, "smiles": node.canonical_smiles, "charge": node.formal_charge}
-                         for node in nodes],
-               "edges": [{"id": edge.edge_id, "source": edge.source_id, "target": edge.target_id,
-                          "kind": edge.edge_kind, "scores": edge.scores,
-                          "result_label": edge_results.get(edge.edge_id, {}).get("label"),
-                          "result_status": edge_results.get(edge.edge_id, {}).get("status")}
-                         for edge in network.edges if edge.source_id in ids and edge.target_id in ids][:2000]}
-    return {"kind": "network", "network": payload,
-            "warnings": ["Showing the first 500 ligands; download the full network from Files."] if len(network.nodes) > 500 else []}
+    edge_results = (
+        _edge_results_by_id(directory, committed_only=True)
+        if directory is not None and root in directory.parents
+        else {}
+    )
+    depictions = result.paths.get("network_depictions")
+    assets = Path(depictions).resolve() if depictions else None
+    nodes = []
+    for node in network.nodes[:PREVIEW_LIGANDS]:
+        labels = {
+            "id": node.ligand_id,
+            "label": node.display_name,
+            "smiles": node.canonical_smiles,
+            "charge": node.formal_charge,
+        }
+        for axis in ("layout_x", "layout_y"):
+            position = node.properties.get(axis)
+            if isinstance(position, (int, float)) and math.isfinite(position):
+                labels[axis] = position
+        if assets is not None and root in assets.parents:
+            thumbnail = (assets / depiction_name(node.ligand_id)).resolve()
+            if thumbnail.parent == assets and thumbnail.is_file():
+                labels["depiction_path"] = thumbnail
+        nodes.append(labels)
+    ids = {node["id"] for node in nodes}
+    edges = []
+    eligible_edges = [edge for edge in network.edges if edge.source_id in ids and edge.target_id in ids]
+    for edge in eligible_edges[:2000]:
+        computed = edge_results.get(edge.edge_id, {})
+        edges.append({
+            "id": edge.edge_id, "source": edge.source_id, "target": edge.target_id,
+            "kind": edge.edge_kind, "scores": edge.scores,
+            "result_label": computed.get("label"),
+            "result_status": computed.get("status", "No committed result"),
+            "uncertainty": computed.get("uncertainty"),
+        })
+    warnings = []
+    if len(network.nodes) > PREVIEW_LIGANDS or len(eligible_edges) > 2000:
+        warnings.append("The network preview is limited to 500 ligands and 2,000 transformations. The full network is available in Files.")
+    return {
+        "kind": "network",
+        "network": {
+            "directed": True, "edge_uncertainty": "OpenFE reported repeat spread",
+            "nodes": nodes, "edges": edges,
+        },
+        "warnings": warnings,
+    }
 
 
 def _prepare_workbench_network(config: OpenfeRbfeSeptopConfig, job: Job) -> None:

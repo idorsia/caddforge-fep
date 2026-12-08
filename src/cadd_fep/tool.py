@@ -86,6 +86,7 @@ class OpenfeRbfeSeptopTool(ToolPlugin):
 
     output_ports = (
         OutputPort("network", ArtifactKind.FILE, "network_json", required=False),
+        OutputPort("network_depictions", ArtifactKind.DIRECTORY, "network_depictions", required=False),
         OutputPort("network_bundle", ArtifactKind.FILE, "network_bundle", required=False),
         OutputPort("transformations", ArtifactKind.FILE, "transformation_manifest"),
         OutputPort("edge_records", ArtifactKind.DIRECTORY, "edge_records", required=False),
