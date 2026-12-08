@@ -253,6 +253,18 @@ class Planner:
 def combine(base: Network, incoming: Network) -> Network:
     if base.receptor_key != incoming.receptor_key:
         raise ValueError("Networks use different receptor or cofactor states")
+    if base.validation and incoming.validation:
+        comparison = {
+            "affinity_field",
+            "assay_label",
+            "measurement",
+            "unit",
+            "temperature_kelvin",
+        }
+        if base.validation.model_dump(
+            include=comparison
+        ) != incoming.validation.model_dump(include=comparison):
+            raise ValueError("Networks use different experimental affinity definitions")
     nodes = {node.ligand_id: node for node in base.nodes}
     names = {node.display_name: node.ligand_id for node in base.nodes}
     for node in incoming.nodes:
@@ -263,7 +275,12 @@ def combine(base: Network, incoming: Network) -> Network:
             raise ValueError(
                 f"Resolve conflicting chemistry or pose for {node.display_name}"
             )
-        nodes.setdefault(node.ligand_id, node)
+        if old and old.affinity and node.affinity and old.affinity != node.affinity:
+            raise ValueError(
+                f"Resolve conflicting experimental affinities for {node.display_name}"
+            )
+        if not old or (not old.affinity and node.affinity):
+            nodes[node.ligand_id] = node
     edges = {edge.pair: edge for edge in base.edges}
     for edge in incoming.edges:
         old = edges.get(edge.pair)
@@ -275,9 +292,18 @@ def combine(base: Network, incoming: Network) -> Network:
     return Network.model_validate(
         {
             **base.model_dump(),
+            "receptor_filename": base.receptor_filename or incoming.receptor_filename,
             "nodes": list(nodes.values()),
             "edges": list(edges.values()),
             "selected_edge_ids": None,
+            "validation": base.validation or incoming.validation,
+            "reference_id": base.reference_id or incoming.reference_id,
+            "reference_dg": base.reference_dg
+            if base.reference_id
+            else incoming.reference_dg,
+            "edge_results": list(
+                {**incoming.matching_results(), **base.matching_results()}.values()
+            ),
         }
     )
 

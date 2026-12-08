@@ -54,6 +54,8 @@ from cadd_fep.rbfe import (
     save_network_bundle,
 )
 
+from .analysis import publish_depictions, publish_edge_preview
+
 logger = logging.getLogger(__name__)
 
 
@@ -132,6 +134,9 @@ class OpenfeRbfeSeptopConfig(BaseConfig):
         ),
     )
     export_network_bundle: bool = True
+    export_bundle_edge_records: bool = Field(
+        True, description="Include native edge results and logs in exported network bundles."
+    )
     reuse_completed_edges: bool = True
 
     partial_charge_method: str = Field("am1bcc")
@@ -453,7 +458,11 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
         save_network_bundle(
             network,
             bundle_path=Path(bundle_path),
-            edge_records_dir=Path(edge_records_dir) if edge_records_dir is not None else None,
+            edge_records_dir=(
+                Path(edge_records_dir)
+                if self.config.export_bundle_edge_records and edge_records_dir is not None
+                else None
+            ),
         )
 
     def _prepare_campaign(self, job: Job, run_dir: Path) -> dict[str, Any]:
@@ -466,6 +475,7 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
         bundle_extract_dir: Path | None = None
         bundle_edge_records_dir: Path | None = None
         refresh_source_edge_records_dir: Path | None = None
+        depictions: Path | None = None
 
         existing_network: RbfeNetworkModel | None = None
         if self.config.operation_mode == "refresh_bundle":
@@ -521,6 +531,7 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
             )
             self._write_network_summary(network, summary_path)
             self._log_network_summary(network, summary_path)
+            depictions = publish_depictions(network, run_dir / "results" / "network-ligands")
 
         transformation_manifest: list[dict[str, Any]] = []
         transformation_dir = run_dir / self.config.transformation_dir_name
@@ -583,7 +594,7 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
             save_network_bundle(
                 network,
                 bundle_path=bundle_path,
-                edge_records_dir=edge_records_dir if edge_records_dir.exists() else None,
+                edge_records_dir=edge_records_dir if self.config.export_bundle_edge_records else None,
             )
 
         if network_json_path is not None:
@@ -606,6 +617,7 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
             "reused_edge_manifest": reused_edge_manifest,
             "edge_records_dir": edge_records_dir,
             "bundle_path": bundle_path,
+            "network_depictions": depictions,
         }
 
     def _resolve_bundle_refresh_source(
@@ -813,6 +825,8 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
             paths["edge_records"] = campaign["edge_records_dir"]
         if campaign.get("network_json_path") is not None:
             paths["network_json"] = campaign["network_json_path"]
+        if campaign.get("network_depictions") is not None:
+            paths["network_depictions"] = campaign["network_depictions"]
         if campaign.get("summary_path") is not None and Path(campaign["summary_path"]).exists():
             paths["network_summary"] = campaign["summary_path"]
         if campaign.get("bundle_path") is not None and Path(campaign["bundle_path"]).exists():
@@ -1525,6 +1539,7 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
             if source.exists():
                 self._copy_file_with_retries(source, edge_record_dir / filename)
         if result["returncode"] == 0:
+            publish_edge_preview(edge_record_dir)
             (edge_record_dir / "completed.marker").touch()
             status = "completed"
         else:

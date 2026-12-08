@@ -64,10 +64,24 @@ def test_abfe_reads_only_authoritative_top_level_estimate(tmp_path):
 
 
 def test_rbfe_shows_only_committed_edge_values(tmp_path, monkeypatch):
+    from cadd_fep.openfe_rbfe_septop.analysis import (
+        depiction_name,
+        publish_depictions,
+        publish_edge_preview,
+    )
+    from rdkit import Chem
+
     network_path = tmp_path / "network.json"
     network_path.write_text("{}")
     nodes = [
-        SimpleNamespace(ligand_id=name, canonical_smiles="CC", formal_charge=0)
+        SimpleNamespace(
+            ligand_id=name,
+            display_name=name.upper(),
+            canonical_smiles="CC",
+            formal_charge=0,
+            properties={"layout_x": 75},
+            molblock=Chem.MolToMolBlock(Chem.MolFromSmiles("CC")),
+        )
         for name in ("a", "b")
     ]
     edge = SimpleNamespace(
@@ -97,6 +111,9 @@ def test_rbfe_shows_only_committed_edge_values(tmp_path, monkeypatch):
     )
     marker = record / "completed.marker"
     marker.touch()
+    thumbnails = publish_depictions(
+        SimpleNamespace(nodes=nodes), tmp_path / "depictions"
+    )
     job = Job(
         id="rbfe",
         tool_name="openfe-rbfe-septop",
@@ -107,13 +124,38 @@ def test_rbfe_shows_only_committed_edge_values(tmp_path, monkeypatch):
         job_id=job.id,
         tool_name=job.tool_name,
         status=JobStatus.COMPLETED,
-        paths={"network_json": network_path, "edge_records": records},
+        paths={
+            "network_json": network_path,
+            "edge_records": records,
+            "network_depictions": thumbnails,
+        },
     )
-    payload = rbfe_workbench_analysis(job, result)
-    assert (
-        payload["network"]["edges"][0]["result_label"]
-        == "ddG=-1.23 kcal/mol+/-0.12 kcal/mol"
+    payload = rbfe_workbench_analysis(job, result)["network"]
+    assert payload["directed"] is True
+    assert payload["edge_uncertainty"] == "OpenFE reported repeat spread"
+    assert payload["nodes"][0]["label"] == "A"
+    assert payload["nodes"][0]["layout_x"] == 75
+    assert payload["nodes"][0]["depiction_path"] == thumbnails / depiction_name("a")
+    assert payload["edges"][0]["result_label"] == "-1.23 kcal/mol"
+    assert payload["edges"][0]["uncertainty"] == 0.12
+    (record / "openfe_results.json").write_text(
+        json.dumps(
+            {
+                "estimate": {"magnitude": -4.184, "unit": "kilojoule_per_mole"},
+                "uncertainty": {"magnitude": 0, "unit": "kilocalorie_per_mole"},
+                "protocol_result": {
+                    "data": {"complex": {"repeat": [{}]}, "solvent": {"repeat": [{}]}}
+                },
+            }
+        )
     )
+    publish_edge_preview(record)
+    (record / "record.json").write_text(
+        json.dumps({"edge_id": "a-b", "status": "reused"})
+    )
+    reused = rbfe_workbench_analysis(job, result)["network"]["edges"][0]
+    assert reused["result_label"] == "-1 kcal/mol"
+    assert reused["uncertainty"] is None
     marker.unlink()
     assert (
         rbfe_workbench_analysis(job, result)["network"]["edges"][0]["result_label"]

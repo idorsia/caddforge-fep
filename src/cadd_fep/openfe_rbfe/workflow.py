@@ -23,7 +23,8 @@ from caddforge.core.task_graph import Task, read_task_result, submit_task_graph
 from caddforge.core.workflow import Workflow
 
 from . import engine
-from .analysis import aggregate
+from .affinity import read_dataset
+from .analysis import aggregate, table
 from .network import (
     Edge,
     Network,
@@ -41,12 +42,21 @@ from .planner import (
     validate_mapping,
     validate_review,
 )
+from .proposals import (
+    TOPOLOGIES,
+    affinity_bins,
+    coverage,
+    deduplicate,
+    resolve_ligand,
+    shortlist,
+    topology_proposals,
+)
 from .settings import RbfeConfig, repeat_count
 
 logger = logging.getLogger(__name__)
 
 
-def plan_network(config, base: Network | None = None) -> Network:
+def _planning_inputs(config, base: Network | None = None) -> tuple[Network, set[str]]:
     if base is None and config.network_bundle:
         base = load_bundle(config.network_bundle)
     if config.cofactor_sdfs and not config.protein_pdb:
@@ -59,7 +69,9 @@ def plan_network(config, base: Network | None = None) -> Network:
         ):
             raise ValueError("Supply a prepared PDB containing protein coordinates")
         supplied = Network(
-            receptor_pdb=receptor, cofactors=read_ligands(config.cofactor_sdfs)
+            receptor_pdb=receptor,
+            receptor_filename=config.protein_pdb.name,
+            cofactors=read_ligands(config.cofactor_sdfs),
         )
         base = combine(base, supplied) if base is not None else supplied
     if base is not None:
@@ -94,11 +106,33 @@ def plan_network(config, base: Network | None = None) -> Network:
             }
         )
         base = combine(base, additional)
+    return base, inherited
+
+
+def plan_network(config, base: Network | None = None) -> Network:
+    base, inherited = _planning_inputs(config, base)
     if not base.nodes:
         raise ValueError("Supply ligands")
+    reference = (
+        resolve_ligand(base.nodes, getattr(config, "reference", None))
+        or base.reference_id
+    )
+    if reference != base.reference_id:
+        base.reference_id, base.reference_dg = reference, None
     planner = Planner(base)
     if config.planning_mode == "automatic":
         base = planner.auto(set(planner.nodes) - inherited)
+    elif config.planning_mode in TOPOLOGIES:
+        options, details = topology_proposals(
+            base,
+            base.nodes,
+            reference=reference,
+            hub=resolve_ligand(base.nodes, getattr(config, "star_hub", None)),
+            modes=[config.planning_mode],
+        )
+        if not options:
+            raise ValueError(" · ".join(details[0]["warnings"]))
+        base = options[config.planning_mode]
     edges = {edge.pair: edge for edge in base.edges}
 
     def resolve(value: str) -> str:
@@ -149,6 +183,133 @@ def plan_network(config, base: Network | None = None) -> Network:
                 "Selected ligands are isolated; add a transformation first"
             )
     return result
+
+
+def _publish_proposals(config: RbfeConfig, out: Path) -> dict[str, Path]:
+    base, _ = _planning_inputs(config)
+    settings = config.validation if config.validation_sdf is not None else None
+    records = []
+    if settings:
+        report_stage("Read and validate affinity records")
+        nodes, records = read_dataset(config.validation_sdf, settings)
+        reference = resolve_ligand(nodes, config.reference)
+        hub = resolve_ligand(nodes, config.star_hub)
+        nodes = deduplicate(nodes, {reference, hub}, records)
+        if not {key for key in (reference, hub) if key} <= {n.ligand_id for n in nodes}:
+            raise ValueError(
+                "Reference and star hub must identify distinct compounds or the same pose"
+            )
+        bins = affinity_bins(nodes, settings.affinity_bins)
+        values = {node.ligand_id: node.affinity.dg for node in nodes if node.affinity}
+        candidates = (
+            shortlist(nodes, bins, {reference, hub}, settings.ligand_budget)
+            if bins
+            else []
+        )
+    else:
+        nodes = candidates = base.nodes
+        if len(nodes) < 2:
+            raise ValueError("Supply at least two prepared ligands")
+        reference = resolve_ligand(nodes, config.reference) or base.reference_id
+        hub = resolve_ligand(nodes, config.star_hub)
+        bins, values = {}, {}
+    requested = config.dataset_topology if settings else config.planning_mode
+    if settings:
+        modes = [requested] if requested in TOPOLOGIES else TOPOLOGIES
+    else:
+        modes = TOPOLOGIES if config.compare_topologies else [requested]
+    if candidates:
+        variants, details = topology_proposals(
+            base,
+            candidates,
+            reference=reference,
+            hub=hub,
+            settings=settings,
+            all_bins=bins,
+            affinity_values=values,
+            modes=modes,
+        )
+    else:
+        variants = {}
+        details = [
+            {
+                "topology": mode,
+                "label": TOPOLOGIES[mode],
+                "warnings": ["No prepared ligands have usable experimental affinities"],
+            }
+            for mode in modes
+        ]
+    recommendation = None
+    if variants:
+        recommendation = max(
+            (row for row in details if row["topology"] in variants),
+            key=lambda row: (
+                coverage(
+                    [n.ligand_id for n in variants[row["topology"]].nodes],
+                    bins,
+                    values,
+                    settings.ligand_budget / len(set(bins.values())) if bins else 0,
+                ),
+                row["cycle_coverage"],
+                row["weakest_score"],
+                -row["transformations"],
+            ),
+        )["topology"]
+    chosen = requested if requested in TOPOLOGIES else recommendation
+    out.mkdir(parents=True, exist_ok=True)
+    outputs = {"topology_report": out / "topologies.json"}
+    for row in details:
+        mode = row["topology"]
+        if mode in variants:
+            validate_review(variants[mode], execution=True, verify_scores=False)
+            path = out / f"network-{mode}.zip"
+            save_bundle(variants[mode], path)
+            row.update(artifact=path.name, sha256=file_sha256(path))
+            if mode == chosen:
+                outputs["network_bundle"] = path
+            elif mode == recommendation and chosen not in variants:
+                outputs["recommended_network_bundle"] = path
+    atomic_write_json(
+        outputs["topology_report"],
+        {
+            "requested_topology": requested,
+            "recommended": recommendation,
+            "selected": chosen if chosen in variants else None,
+            "options": details,
+            "candidate_records": len(candidates),
+            "eligible_records": len(nodes),
+        },
+    )
+    if settings:
+        picked = (
+            {node.source_record_index for node in variants[chosen].nodes}
+            if chosen in variants
+            else set()
+        )
+        shortlisted = {node.source_record_index for node in candidates}
+        for row in records:
+            if row["status"] == "Eligible" and row["record"] not in picked:
+                row["status"] = (
+                    "Not selected in the preferred map"
+                    if row["record"] in shortlisted
+                    else "Outside the bounded mapping shortlist"
+                )
+            row["selected"] = row["record"] in picked
+            row["affinity_bin"] = bins.get(row.get("ligand_id"), -1) + 1 or ""
+        outputs["affinity_records"] = table(
+            out / "affinity-records.csv",
+            [
+                "record",
+                "ligand",
+                "ligand_id",
+                "affinity",
+                "status",
+                "affinity_bin",
+                "selected",
+            ],
+            records,
+        )
+    return outputs
 
 
 def _publish(source: Path, destination: Path) -> None:
@@ -340,6 +501,7 @@ class Reduction:
             repeat_count(self.config.settings_overrides),
             values,
             work,
+            source_job_id=job.id,
         )
         prepared = read_task_result(self.preparation)
         if prepared and prepared.status == JobStatus.COMPLETED:
@@ -403,7 +565,18 @@ class RbfeWorkflow(Workflow):
             metadata={
                 "section": "fep",
                 "operation_mode": self.config.operation_mode,
-                "source_job_ids": self.config.reuse_source_job_ids,
+                "source_job_ids": list(
+                    dict.fromkeys(
+                        [
+                            *self.config.reuse_source_job_ids,
+                            *(
+                                [self.config.proposal_job_id]
+                                if self.config.proposal_job_id
+                                else []
+                            ),
+                        ]
+                    )
+                ),
             },
         )
 
@@ -414,6 +587,21 @@ class RbfeWorkflow(Workflow):
                 "Submit the RBFE workflow through the shared workflow executor"
             )
         report_stage("Plan ligand transformations")
+        if self.config.validation_sdf or self.config.compare_topologies:
+            work = context.scratch_subdir(f"plan-{_attempt(job)}")
+            outputs = _publish_proposals(self.config, work)
+            _publish(work, context.results_dir)
+            return Result(
+                job.id,
+                self.tool_name,
+                JobStatus.COMPLETED
+                if "network_bundle" in outputs
+                else JobStatus.FAILED,
+                paths={
+                    key: context.results_dir / path.name
+                    for key, path in outputs.items()
+                },
+            )
         network = plan_network(self.config)
         validate_review(network)
         report_stage("Publish network bundle")

@@ -7,13 +7,21 @@ import json
 import math
 from pathlib import Path
 from typing import Literal
-from uuid import uuid4
-from zipfile import ZIP_DEFLATED, ZipFile
 
 from caddforge.core.compression import smart_open
 from pydantic import BaseModel, Field, FiniteFloat, model_validator
 
-MAX_NETWORK_BYTES = 64 * 1024 * 1024
+from cadd_fep.network_bundle import (
+    HYBRID,
+    MAX_NETWORK_BYTES,
+    NETWORK,
+    open_bundle,
+    write_bundle,
+)
+
+from .affinity import Affinity, ValidationSettings
+
+RECEPTOR = "proteins/receptor.pdb"
 MAX_LIGANDS = 500
 MAX_EDGES = 2000
 
@@ -40,6 +48,7 @@ class Ligand(BaseModel):
     source_record_index: int = Field(ge=1)
     source_kind: Literal["sdf", "graphml", "septop", "generated"] = "sdf"
     partial_charges: list[float] | None = None
+    affinity: Affinity | None = None
     layout_x: FiniteFloat | None = None
     layout_y: FiniteFloat | None = None
 
@@ -167,18 +176,63 @@ def edge_id(source: str, target: str, mapping: dict[int, int]) -> str:
     return "edge-" + fingerprint([source, target, sorted(mapping.items())])[:24]
 
 
+class EdgeResult(BaseModel):
+    edge_id: str
+    context_key: str
+    source_job_id: str
+    status: Literal["Complete", "Incomplete"]
+    ddg: FiniteFloat | None = None
+    spread: FiniteFloat | None = Field(None, ge=0)
+
+
 class Network(BaseModel):
-    version: Literal[1] = 1
+    version: Literal[1, 2] = 1
     protocol: Literal["openfe-relative-hybrid-topology"] = (
         "openfe-relative-hybrid-topology"
     )
     receptor_pdb: str
+    receptor_filename: str | None = Field(None, max_length=255)
     cofactors: list[Ligand] = Field(default_factory=list, max_length=12)
     nodes: list[Ligand] = Field(default_factory=list, max_length=MAX_LIGANDS)
     edges: list[Edge] = Field(default_factory=list, max_length=MAX_EDGES)
     allow_charge_change: bool = False
     minimum_score: float = Field(0.4, ge=0, le=1)
     selected_edge_ids: list[str] | None = None
+    reference_id: str | None = None
+    reference_dg: FiniteFloat | None = None
+    validation: ValidationSettings | None = None
+    topology: str | None = None
+    edge_results: list[EdgeResult] = Field(
+        default_factory=list, max_length=2 * MAX_EDGES
+    )
+
+    def edge_context(self, edge: Edge) -> str:
+        return self.edge_contexts([edge])[edge.edge_id]
+
+    def edge_contexts(self, edges: list[Edge]) -> dict[str, str]:
+        nodes = {node.ligand_id: node for node in self.nodes}
+        receptor = self.receptor_key
+        return {
+            edge.edge_id: fingerprint(
+                [
+                    receptor,
+                    edge.edge_id,
+                    nodes[edge.source_id].partial_charges,
+                    nodes[edge.target_id].partial_charges,
+                ]
+            )
+            for edge in edges
+        }
+
+    def matching_results(self) -> dict[str, EdgeResult]:
+        if not self.edge_results:
+            return {}
+        contexts = self.edge_contexts(self.edges)
+        return {
+            record.edge_id: record
+            for record in self.edge_results
+            if contexts.get(record.edge_id) == record.context_key
+        }
 
     @property
     def receptor_key(self) -> str:
@@ -198,6 +252,15 @@ class Network(BaseModel):
         return [
             edge for edge in self.edges if edge.edge_id in set(self.selected_edge_ids)
         ]
+
+    @property
+    def selected_ligands(self) -> list[Ligand]:
+        identifiers = {
+            key
+            for edge in self.selected_edges
+            for key in (edge.source_id, edge.target_id)
+        }
+        return [node for node in self.nodes if node.ligand_id in identifiers]
 
     @model_validator(mode="after")
     def validate_graph(self) -> Network:
@@ -225,34 +288,52 @@ class Network(BaseModel):
             or not set(self.selected_edge_ids) <= {edge.edge_id for edge in self.edges}
         ):
             raise ValueError("Invalid selected edge identities")
+        if self.reference_id is not None and self.reference_id not in nodes:
+            raise ValueError("Reference compound must belong to the network")
+        if self.reference_dg is not None and self.reference_id is None:
+            raise ValueError("Select a reference compound before supplying its ΔG")
         return self
 
 
 def save_bundle(network: Network, path: Path) -> None:
-    data = network.model_dump_json().encode()
-    if len(data) > MAX_NETWORK_BYTES:
+    results = list(network.matching_results().values())
+    version = (
+        2
+        if (results or network.reference_id or network.validation or network.topology)
+        else network.version
+    )
+    payload = network.model_copy(
+        update={"version": version, "edge_results": results}
+    ).model_dump(mode="json")
+    receptor = payload.pop("receptor_pdb").encode()
+    payload["receptor_path"] = RECEPTOR
+    data = json.dumps(payload, allow_nan=False).encode()
+    if max(len(data), len(receptor)) > MAX_NETWORK_BYTES:
         raise ValueError("Network exceeds the bundle size limit")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{uuid4().hex}")
-    try:
-        with ZipFile(temporary, "w", ZIP_DEFLATED) as archive:
-            archive.writestr("network.json", data)
-            archive.writestr("sha256", digest(data))
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    write_bundle(path, HYBRID, {NETWORK: data, RECEPTOR: receptor})
 
 
 def load_bundle(path: Path) -> Network:
-    with ZipFile(path) as archive:
-        if sorted(archive.namelist()) != ["network.json", "sha256"]:
-            raise ValueError("Expected a CADDForge hybrid RBFE bundle")
+    with open_bundle(path, HYBRID) as archive:
+        if archive.hashes is None:
+            if archive.members.keys() != {"network.json", "sha256"}:
+                if NETWORK in archive.members:
+                    raise ValueError(
+                        "This bundle is for SepTop RBFE. Select a Hybrid RBFE bundle."
+                    )
+                raise ValueError("Expected a CADDForge Hybrid RBFE bundle")
+            data = archive.read("network.json", MAX_NETWORK_BYTES)
+            if digest(data).encode("ascii") != archive.read("sha256", 64):
+                raise ValueError("Network checksum verification failed")
+            return Network.model_validate_json(data)
+
+        if archive.hashes.keys() != {NETWORK, RECEPTOR}:
+            raise ValueError("Invalid Hybrid RBFE bundle contents")
+        payload = json.loads(archive.read(NETWORK, MAX_NETWORK_BYTES))
         if (
-            archive.getinfo("network.json").file_size > MAX_NETWORK_BYTES
-            or archive.getinfo("sha256").file_size != 64
+            not isinstance(payload, dict)
+            or payload.pop("receptor_path", None) != RECEPTOR
         ):
-            raise ValueError("Invalid hybrid RBFE bundle size")
-        data = archive.read("network.json")
-        if digest(data) != archive.read("sha256").decode("ascii"):
-            raise ValueError("Network checksum verification failed")
-    return Network.model_validate_json(data)
+            raise ValueError("Invalid Hybrid RBFE bundle receptor reference")
+        payload["receptor_pdb"] = archive.read(RECEPTOR, MAX_NETWORK_BYTES).decode()
+        return Network.model_validate(payload)
