@@ -134,6 +134,9 @@ class OpenfeRbfeSeptopConfig(BaseConfig):
         ),
     )
     export_network_bundle: bool = True
+    export_bundle_edge_records: bool = Field(
+        True, description="Include native edge results and logs in exported network bundles."
+    )
     reuse_completed_edges: bool = True
 
     partial_charge_method: str = Field("am1bcc")
@@ -455,7 +458,11 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
         save_network_bundle(
             network,
             bundle_path=Path(bundle_path),
-            edge_records_dir=Path(edge_records_dir) if edge_records_dir is not None else None,
+            edge_records_dir=(
+                Path(edge_records_dir)
+                if self.config.export_bundle_edge_records and edge_records_dir is not None
+                else None
+            ),
         )
 
     def _prepare_campaign(self, job: Job, run_dir: Path) -> dict[str, Any]:
@@ -587,7 +594,7 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
             save_network_bundle(
                 network,
                 bundle_path=bundle_path,
-                edge_records_dir=edge_records_dir if edge_records_dir.exists() else None,
+                edge_records_dir=edge_records_dir if self.config.export_bundle_edge_records else None,
             )
 
         if network_json_path is not None:

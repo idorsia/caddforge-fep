@@ -7,15 +7,21 @@ import json
 import math
 from pathlib import Path
 from typing import Literal
-from uuid import uuid4
-from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 from caddforge.core.compression import smart_open
 from pydantic import BaseModel, Field, FiniteFloat, model_validator
 
+from cadd_fep.network_bundle import (
+    HYBRID,
+    MAX_NETWORK_BYTES,
+    NETWORK,
+    open_bundle,
+    write_bundle,
+)
+
 from .affinity import Affinity, ValidationSettings
 
-MAX_NETWORK_BYTES = 64 * 1024 * 1024
+RECEPTOR = "proteins/receptor.pdb"
 MAX_LIGANDS = 500
 MAX_EDGES = 2000
 
@@ -296,37 +302,38 @@ def save_bundle(network: Network, path: Path) -> None:
         if (results or network.reference_id or network.validation or network.topology)
         else network.version
     )
-    data = (
-        network.model_copy(update={"version": version, "edge_results": results})
-        .model_dump_json()
-        .encode()
-    )
-    if len(data) > MAX_NETWORK_BYTES:
+    payload = network.model_copy(
+        update={"version": version, "edge_results": results}
+    ).model_dump(mode="json")
+    receptor = payload.pop("receptor_pdb").encode()
+    payload["receptor_path"] = RECEPTOR
+    data = json.dumps(payload, allow_nan=False).encode()
+    if max(len(data), len(receptor)) > MAX_NETWORK_BYTES:
         raise ValueError("Network exceeds the bundle size limit")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{uuid4().hex}")
-    try:
-        with ZipFile(temporary, "w", ZIP_DEFLATED) as archive:
-            archive.writestr("network.json", data)
-            archive.writestr("sha256", digest(data))
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    write_bundle(path, HYBRID, {NETWORK: data, RECEPTOR: receptor})
 
 
 def load_bundle(path: Path) -> Network:
-    try:
-        with ZipFile(path) as archive:
-            if sorted(archive.namelist()) != ["network.json", "sha256"]:
-                raise ValueError("Expected a CADDForge hybrid RBFE bundle")
-            if (
-                archive.getinfo("network.json").file_size > MAX_NETWORK_BYTES
-                or archive.getinfo("sha256").file_size != 64
-            ):
-                raise ValueError("Invalid hybrid RBFE bundle size")
-            data = archive.read("network.json")
-            if digest(data) != archive.read("sha256").decode("ascii"):
+    with open_bundle(path, HYBRID) as archive:
+        if archive.hashes is None:
+            if archive.members.keys() != {"network.json", "sha256"}:
+                if NETWORK in archive.members:
+                    raise ValueError(
+                        "This bundle is for SepTop RBFE. Select a Hybrid RBFE bundle."
+                    )
+                raise ValueError("Expected a CADDForge Hybrid RBFE bundle")
+            data = archive.read("network.json", MAX_NETWORK_BYTES)
+            if digest(data).encode("ascii") != archive.read("sha256", 64):
                 raise ValueError("Network checksum verification failed")
-    except BadZipFile as error:
-        raise ValueError("Expected a CADDForge hybrid RBFE bundle") from error
-    return Network.model_validate_json(data)
+            return Network.model_validate_json(data)
+
+        if archive.hashes.keys() != {NETWORK, RECEPTOR}:
+            raise ValueError("Invalid Hybrid RBFE bundle contents")
+        payload = json.loads(archive.read(NETWORK, MAX_NETWORK_BYTES))
+        if (
+            not isinstance(payload, dict)
+            or payload.pop("receptor_path", None) != RECEPTOR
+        ):
+            raise ValueError("Invalid Hybrid RBFE bundle receptor reference")
+        payload["receptor_pdb"] = archive.read(RECEPTOR, MAX_NETWORK_BYTES).decode()
+        return Network.model_validate(payload)

@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from zipfile import ZipFile
 
+import pytest
 from caddforge.core.job import JobStatus
 
 from cadd_fep.openfe_rbfe_septop.workflow import OpenfeRbfeSeptopConfig, OpenfeRbfeSeptopWorkflow
@@ -495,7 +496,10 @@ def test_edge_shell_command_uses_slurm_tmp_and_copies_back(tmp_path: Path) -> No
     assert 'touch "$EDGE_RECORD_DIR/completed.marker"' in command
 
 
-def test_prepare_campaign_reuses_completed_edges_from_bundle(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("include_edge_records", [True, False])
+def test_prepare_campaign_reuses_completed_edges_from_bundle(
+    tmp_path: Path, monkeypatch, include_edge_records: bool
+) -> None:
     previous_results = tmp_path / "previous_results"
     previous_results.mkdir(parents=True, exist_ok=True)
     network = _build_simple_network(previous_results)
@@ -532,6 +536,7 @@ def test_prepare_campaign_reuses_completed_edges_from_bundle(tmp_path: Path, mon
     config = OpenfeRbfeSeptopConfig(
         operation_mode="run",
         existing_network_bundle_path=bundle_path,
+        export_bundle_edge_records=include_edge_records,
         backend="local",
         run_directory=tmp_path / "campaign",
         registry_path=tmp_path / "registry.sqlite",
@@ -561,7 +566,9 @@ def test_prepare_campaign_reuses_completed_edges_from_bundle(tmp_path: Path, mon
     reused = campaign["reused_edge_manifest"][0]
     assert reused["reuse_status"] == "reused"
     assert (Path(reused["edge_run_dir"]) / "results" / "openfe_results.json").exists()
-    assert Path(job.run_directory, "results", "ligand_network_bundle.zip").exists()
+    with ZipFile(campaign["bundle_path"]) as archive:
+        has_records = any(name.startswith("edge_records/") for name in archive.namelist())
+        assert has_records is include_edge_records
 
 
 def test_prepare_campaign_reuses_explicit_edge_records_path(tmp_path: Path, monkeypatch) -> None:

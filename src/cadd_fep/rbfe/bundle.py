@@ -1,27 +1,50 @@
-"""Portable RBFE network bundle helpers."""
+"""SepTop network models carried by the shared RBFE container."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import json
-from pathlib import Path, PurePosixPath
-import shutil
-import stat
 import tempfile
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
 from typing import Any
-from zipfile import ZIP_DEFLATED, ZipFile
+from uuid import uuid4
+
+from cadd_fep.network_bundle import (
+    NETWORK,
+    SEPTOP,
+    open_bundle,
+    write_bundle,
+)
 
 from .network import RbfeNetworkModel
 
 
 @dataclass(frozen=True, slots=True)
 class LoadedRbfeBundle:
-    """Extracted RBFE bundle contents."""
+    """Extracted SepTop network and optional reusable edge records."""
 
     bundle_root: Path
     network: RbfeNetworkModel
     network_json_path: Path
     edge_records_dir: Path | None
+
+
+def _protein_references(
+    payload: dict[str, Any],
+) -> Iterator[tuple[dict[str, Any], str]]:
+    for node in payload.get("nodes", []):
+        if node.get("protein_pdb"):
+            yield node, "protein_pdb"
+    for edge in payload.get("edges", []):
+        if edge.get("protein_pdb"):
+            yield edge, "protein_pdb"
+        scores = edge.get("scores", {})
+        if scores.get("representative_protein_pdb"):
+            yield scores, "representative_protein_pdb"
+    for component in payload.get("metadata", {}).get("components", []):
+        if isinstance(component, dict) and component.get("representative_protein_pdb"):
+            yield component, "representative_protein_pdb"
 
 
 def save_network_bundle(
@@ -30,171 +53,75 @@ def save_network_bundle(
     bundle_path: Path,
     edge_records_dir: Path | None = None,
 ) -> None:
-    """Write a self-contained RBFE network bundle."""
-    bundle_path.parent.mkdir(parents=True, exist_ok=True)
-
-    with tempfile.TemporaryDirectory(prefix="caddforge_rbfe_bundle_") as tmp:
-        root = Path(tmp)
-        proteins_dir = root / "proteins"
-        network_dir = root / "network"
-        network_dir.mkdir(parents=True, exist_ok=True)
-
-        protein_mapping = _copy_bundle_proteins(network, proteins_dir)
-        payload = network.model_dump()
-        _rewrite_network_payload_protein_paths(payload, protein_mapping)
-        (network_dir / "ligand_network.json").write_text(
-            json.dumps(payload, indent=2),
-            encoding="utf-8",
-        )
-
-        if edge_records_dir is not None and edge_records_dir.exists():
-            shutil.copytree(edge_records_dir, root / "edge_records")
-
-        (root / "bundle_manifest.json").write_text(
-            json.dumps(
-                {
-                    "version": 1,
-                    "network_json": "network/ligand_network.json",
-                    "proteins_dir": "proteins",
-                    "edge_records_dir": "edge_records" if (root / "edge_records").exists() else None,
-                },
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
-
-        with ZipFile(bundle_path, "w", compression=ZIP_DEFLATED) as zf:
-            for path in sorted(root.rglob("*")):
-                if path.is_dir():
-                    continue
-                zf.write(path, arcname=str(path.relative_to(root)))
+    """Archive the reviewed network, receptor files and optional native records."""
+    payload = network.model_dump(mode="json")
+    files: dict[str, Path | bytes] = {}
+    sources: dict[Path, str] = {}
+    for owner, key in _protein_references(payload):
+        source = Path(owner[key]).resolve()
+        if source not in sources:
+            member = f"proteins/{source.name}"
+            suffix = 1
+            while member in files:
+                member = f"proteins/{source.stem}_{suffix}{source.suffix}"
+                suffix += 1
+            sources[source] = member
+            files[member] = source
+        owner[key] = sources[source]
+    if edge_records_dir is not None and edge_records_dir.is_dir():
+        for record in edge_records_dir.rglob("*"):
+            if record.is_file():
+                if not record.resolve().is_relative_to(edge_records_dir.resolve()):
+                    raise ValueError(
+                        f"Edge record is outside its directory: {record.name}"
+                    )
+                files[
+                    f"edge_records/{record.relative_to(edge_records_dir).as_posix()}"
+                ] = record
+    files[NETWORK] = json.dumps(payload, indent=2).encode()
+    write_bundle(bundle_path, SEPTOP, files)
 
 
 def extract_network_bundle(bundle_path: Path, *, extract_dir: Path) -> LoadedRbfeBundle:
-    """Extract a bundle and return the contained network plus reusable edge records."""
-    extract_dir.mkdir(parents=True, exist_ok=True)
-    with ZipFile(bundle_path, "r") as zf:
-        _validate_bundle_members(zf)
-        zf.extractall(extract_dir)
+    """Verify and unpack a current or legacy SepTop bundle."""
+    destination = extract_dir.resolve()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.is_dir() and any(destination.iterdir()):
+        # Retries and repeated imports use their own artifact set.
+        destination = destination / f"bundle-{uuid4().hex}"
 
-    network_json_path = extract_dir / "network" / "ligand_network.json"
-    payload = json.loads(network_json_path.read_text(encoding="utf-8"))
-    _absolutize_network_payload_protein_paths(payload, extract_dir)
-    network = RbfeNetworkModel.model_validate(payload)
-    edge_records_dir = extract_dir / "edge_records"
-    if not edge_records_dir.exists():
-        edge_records_dir = None
+    with open_bundle(bundle_path, SEPTOP) as archive:
+        if archive.hashes is None and set(archive.members) == {
+            "network.json",
+            "sha256",
+        }:
+            raise ValueError(
+                "This bundle is for Hybrid RBFE. Select a SepTop RBFE bundle."
+            )
+        raw_network = archive.read(NETWORK)
+        payload = RbfeNetworkModel.model_validate_json(raw_network).model_dump()
+        for owner, key in _protein_references(payload):
+            member = owner[key]
+            path = PurePosixPath(member)
+            if member not in archive.members or path.parts[0] != "proteins":
+                raise ValueError(
+                    f"RBFE bundle receptor is missing from proteins/: {member}"
+                )
+            owner[key] = str(destination / member)
+        network = RbfeNetworkModel.model_validate(payload)
+
+        with tempfile.TemporaryDirectory(
+            dir=destination.parent, prefix=".rbfe-bundle-"
+        ) as temporary:
+            staging = Path(temporary) / "contents"
+            staging.mkdir()
+            archive.extract(staging)
+            staging.rename(destination)
+
+    edge_records = destination / "edge_records"
     return LoadedRbfeBundle(
-        bundle_root=extract_dir,
+        bundle_root=destination,
         network=network,
-        network_json_path=network_json_path,
-        edge_records_dir=edge_records_dir,
+        network_json_path=destination / NETWORK,
+        edge_records_dir=edge_records if edge_records.is_dir() else None,
     )
-
-
-def _validate_bundle_members(zf: ZipFile) -> None:
-    for member in zf.infolist():
-        name = member.filename
-        parts = PurePosixPath(name).parts
-        if not name or name.startswith(("/", "\\")) or ".." in parts:
-            raise ValueError(f"Unsafe path in RBFE network bundle: {name}")
-        if ":" in parts[0]:
-            raise ValueError(f"Unsafe path in RBFE network bundle: {name}")
-        mode = member.external_attr >> 16
-        if stat.S_IFMT(mode) == stat.S_IFLNK:
-            raise ValueError(f"Symlink entries are not supported in RBFE network bundles: {name}")
-
-
-def _copy_bundle_proteins(network: RbfeNetworkModel, proteins_dir: Path) -> dict[str, str]:
-    proteins_dir.mkdir(parents=True, exist_ok=True)
-    mapping: dict[str, str] = {}
-    for protein in _iter_network_protein_paths(network):
-        source = Path(protein)
-        if protein in mapping:
-            continue
-        target_name = _unique_bundle_protein_name(source, mapping.values())
-        target = proteins_dir / target_name
-        shutil.copyfile(source, target)
-        mapping[protein] = str(Path("proteins") / target_name)
-    return mapping
-
-
-def _iter_network_protein_paths(network: RbfeNetworkModel) -> list[str]:
-    values: list[str] = []
-    for node in network.nodes:
-        if node.protein_pdb:
-            values.append(node.protein_pdb)
-    for edge in network.edges:
-        if edge.protein_pdb:
-            values.append(edge.protein_pdb)
-    for item in network.metadata.get("components", []):
-        if isinstance(item, dict):
-            protein = item.get("representative_protein_pdb")
-            if protein:
-                values.append(str(protein))
-    return sorted(set(values))
-
-
-def _unique_bundle_protein_name(source: Path, existing: Any) -> str:
-    existing_names = {str(item) for item in existing}
-    base = source.name or "protein.pdb"
-    if base not in existing_names:
-        return base
-    stem = source.stem or "protein"
-    suffix = source.suffix or ".pdb"
-    idx = 1
-    while True:
-        candidate = f"{stem}_{idx}{suffix}"
-        if candidate not in existing_names:
-            return candidate
-        idx += 1
-
-
-def _rewrite_network_payload_protein_paths(payload: dict[str, Any], mapping: dict[str, str]) -> None:
-    for node in payload.get("nodes", []):
-        protein = node.get("protein_pdb")
-        if protein in mapping:
-            node["protein_pdb"] = mapping[protein]
-    for edge in payload.get("edges", []):
-        protein = edge.get("protein_pdb")
-        if protein in mapping:
-            edge["protein_pdb"] = mapping[protein]
-        scores = edge.get("scores")
-        if isinstance(scores, dict):
-            protein = scores.get("representative_protein_pdb")
-            if protein in mapping:
-                scores["representative_protein_pdb"] = mapping[protein]
-    metadata = payload.get("metadata")
-    if not isinstance(metadata, dict):
-        return
-    for component in metadata.get("components", []):
-        if not isinstance(component, dict):
-            continue
-        protein = component.get("representative_protein_pdb")
-        if protein in mapping:
-            component["representative_protein_pdb"] = mapping[protein]
-
-
-def _absolutize_network_payload_protein_paths(payload: dict[str, Any], bundle_root: Path) -> None:
-    for node in payload.get("nodes", []):
-        protein = node.get("protein_pdb")
-        if protein and not Path(str(protein)).is_absolute():
-            node["protein_pdb"] = str((bundle_root / str(protein)).resolve())
-    for edge in payload.get("edges", []):
-        protein = edge.get("protein_pdb")
-        if protein and not Path(str(protein)).is_absolute():
-            edge["protein_pdb"] = str((bundle_root / str(protein)).resolve())
-        scores = edge.get("scores")
-        if isinstance(scores, dict):
-            protein = scores.get("representative_protein_pdb")
-            if protein and not Path(str(protein)).is_absolute():
-                scores["representative_protein_pdb"] = str((bundle_root / str(protein)).resolve())
-    metadata = payload.get("metadata")
-    if not isinstance(metadata, dict):
-        return
-    for component in metadata.get("components", []):
-        if not isinstance(component, dict):
-            continue
-        protein = component.get("representative_protein_pdb")
-        if protein and not Path(str(protein)).is_absolute():
-            component["representative_protein_pdb"] = str((bundle_root / str(protein)).resolve())
