@@ -13,7 +13,7 @@ dependencies = [
   "pdbfixer>=1.9",
   "rdkit>=2024.03.1",
 ]
-version = "0.10.0"
+version = "0.11.0"
 authors = [
   { name = "Manuel Sellner", email = "manuel.sellner@idorsia.com" },
   { name = "Christoph Sager", email = "christoph.sager@idorsia.com" },
@@ -30,7 +30,7 @@ fep-gui = "cadd_fep.gui_extension:FepGuiExtension"
 
 [project.optional-dependencies]
 gui = [
-  "caddforge-gui>=0.10.0",
+  "caddforge-gui>=0.11.0",
   "fastapi>=0.110",
   "python-multipart>=0.0.21",
 ]

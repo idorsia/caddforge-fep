@@ -20,18 +20,57 @@ class ValidationSettings(BaseModel):
     """Describe one comparable set of experimental measurements."""
 
     affinity_field: str = Field(
-        min_length=1, max_length=200, title="SDF affinity field"
+        min_length=1,
+        max_length=200,
+        title="SDF affinity property",
+        description="Enter the property name exactly as it appears in the SDF.",
     )
     assay_label: str | None = Field(
-        None, max_length=200, title="Assay label (optional)"
+        None,
+        max_length=200,
+        title="Assay label (optional)",
+        json_schema_extra={"x-advanced": True},
     )
-    measurement: AffinityKind = "Kd"
-    unit: Literal["kcal/mol", "kJ/mol", "M", "mM", "uM", "nM", "pM", "unitless"] = "nM"
-    temperature_kelvin: FiniteFloat = Field(298.15, gt=0)
-    ligand_budget: int = Field(24, ge=2, le=500)
-    transformation_budget: int = Field(36, ge=1, le=2000)
-    affinity_bins: int = Field(5, ge=2, le=20)
-    max_closure_cycle: int = Field(5, ge=3, le=20)
+    measurement: AffinityKind = Field("Kd", title="Measurement type")
+    unit: Literal["kcal/mol", "kJ/mol", "M", "mM", "uM", "nM", "pM", "unitless"] = (
+        Field("nM", description="Use unitless for pKd, pKi, and pIC50.")
+    )
+    temperature_kelvin: FiniteFloat = Field(
+        298.15,
+        gt=0,
+        title="Conversion temperature (K)",
+        json_schema_extra={"x-advanced": True},
+    )
+    ligand_budget: int = Field(24, ge=2, le=500, title="Maximum compounds")
+    transformation_budget: int = Field(
+        36,
+        ge=1,
+        le=2000,
+        title="Maximum compound comparisons",
+        json_schema_extra={
+            "x-help": "Each direct comparison requires simulations in both the receptor and solvent."
+        },
+    )
+    affinity_bins: int = Field(
+        5,
+        ge=2,
+        le=20,
+        title="Affinity bands",
+        json_schema_extra={
+            "x-advanced": True,
+            "x-help": "The planner divides the measured affinity range into equal bands and tries to select compounds across them.",
+        },
+    )
+    max_closure_cycle: int = Field(
+        5,
+        ge=3,
+        le=20,
+        title="Maximum cycle length",
+        json_schema_extra={
+            "x-advanced": True,
+            "x-help": "A cycle gives a second route for checking consistency. This limits the number of comparisons in a newly added cycle.",
+        },
+    )
 
     @model_validator(mode="after")
     def validate_unit(self) -> ValidationSettings:

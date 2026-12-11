@@ -51,6 +51,12 @@ class RbfeTool(ToolPlugin):
             "affinity_records", ArtifactKind.FILE, "affinity_records", required=False
         ),
         OutputPort(
+            "reference_comparisons",
+            ArtifactKind.FILE,
+            "reference_comparisons",
+            required=False,
+        ),
+        OutputPort(
             "affinity_comparison",
             ArtifactKind.FILE,
             "affinity_comparison",

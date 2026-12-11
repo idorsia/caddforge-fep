@@ -12,6 +12,7 @@ from caddforge.core.reporting import report_advance, report_stage
 from .affinity import ValidationSettings
 from .network import Edge, Ligand, Network
 from .planner import Planner, components, morgan_fingerprints, openfe_runtime
+from .reference_selection import priority_edge, retain_tree_edge
 
 TOPOLOGIES = {
     "star": "Star",
@@ -122,6 +123,8 @@ def candidate_graph(
     expand: bool = False,
     include_weak: bool = False,
     component_ids: dict[str, int] | None = None,
+    reference: str | None = None,
+    reference_scores: dict[str, float | None] | None = None,
 ) -> nx.Graph:
     from rdkit import DataStructs
 
@@ -162,6 +165,9 @@ def candidate_graph(
         )
     for index, pair in enumerate(sorted(pairs), 1):
         choices = planner.propose(*pair)
+        if reference_scores is not None and reference in pair:
+            other = pair[1] if pair[0] == reference else pair[0]
+            reference_scores[other] = choices[0].score if choices else None
         if choices and (
             include_weak or choices[0].score >= planner.network.minimum_score
         ):
@@ -218,6 +224,7 @@ def select_subset(
     *,
     star: bool = False,
     required: str | None = None,
+    priority: Edge | None = None,
 ) -> tuple[set[str], str]:
     """Grow connected subsets, allowing one intermediate per growth step."""
     quota = budget / len(set(bins.values()))
@@ -229,6 +236,9 @@ def select_subset(
                 continue
             selected.add(required)
         scores = []
+        if priority is not None:
+            selected.update(priority.pair)
+            scores.append(priority.score)
         while len(selected) < budget:
             frontier = {root} if star else selected
             routes = {}
@@ -368,13 +378,23 @@ def native_edges(
 
 
 def bounded_edges(
-    graph: nx.Graph, preferred: list[Edge], budget: int, cycle_limit: int
+    graph: nx.Graph,
+    preferred: list[Edge],
+    budget: int,
+    cycle_limit: int,
+    *,
+    priority: Edge | None = None,
 ) -> tuple[list[Edge], set[str]]:
     """Keep a connected backbone and add edges that close short local cycles."""
     preferred_ids = {edge.edge_id for edge in preferred}
     ranked = sorted(
         (data["edge"] for _, _, data in graph.edges(data=True)),
-        key=lambda edge: (edge.edge_id not in preferred_ids, -edge.score, edge.edge_id),
+        key=lambda edge: (
+            priority is None or edge.edge_id != priority.edge_id,
+            edge.edge_id not in preferred_ids,
+            -edge.score,
+            edge.edge_id,
+        ),
     )
     tree = nx.Graph()
     tree.add_nodes_from(graph)
@@ -552,12 +572,18 @@ def topology_proposals(
     modes: Iterable[str] = TOPOLOGIES,
     diagnostics: dict | None = None,
     include_weak: bool = False,
+    prioritize_reference_analogue: bool = False,
+    reference_scores: dict[str, float | None] | None = None,
 ) -> tuple[dict[str, Network], list[dict]]:
     modes = tuple(modes)
     planner = Planner(base)
     planner.nodes = {node.ligand_id: node for node in poses}
     graph = candidate_graph(
-        planner, {reference, hub}, include_weak=diagnostics is not None
+        planner,
+        {reference, hub},
+        include_weak=diagnostics is not None,
+        reference=reference,
+        reference_scores=reference_scores,
     )
     if diagnostics is not None:
         graph = comparison_graph(
@@ -590,15 +616,40 @@ def topology_proposals(
                 for key in graph
                 if bins.get(key) in missing or graph.degree(key) == 0
             }
-            expanded = candidate_graph(planner, focus | set(trial), 16, expand=True)
+            expanded = candidate_graph(
+                planner,
+                focus | set(trial),
+                16,
+                expand=True,
+                reference=reference,
+                reference_scores=reference_scores,
+            )
             graph.update(expanded)
     else:
         bins, values = {}, {}
+    priority = star_priority = None
+    if settings and prioritize_reference_analogue:
+        priority = priority_edge(graph, planner.nodes, reference, values)
+        star_priority = (
+            priority_edge(graph, planner.nodes, reference, values, hub=hub)
+            if hub and hub != reference and "star" in modes
+            else priority
+        )
     variants, descriptions = {}, []
     for mode in modes:
         report_stage(f"Evaluate {TOPOLOGIES[mode]}")
         row = {"topology": mode, "label": TOPOLOGIES[mode], "warnings": []}
         descriptions.append(row)
+        required_edge = star_priority if mode == "star" else priority
+        if prioritize_reference_analogue and required_edge is None:
+            if reference not in values:
+                row["warnings"].append(
+                    "The reference has no usable affinity for prioritizing an analogue."
+                )
+            else:
+                row["warnings"].append(
+                    "No tested close analogue with a measured affinity and an eligible direct mapping fits this map."
+                )
         try:
             reference_id = reference
             hub_id = hub or reference
@@ -615,6 +666,7 @@ def topology_proposals(
                     budget,
                     star=mode == "star",
                     required=reference,
+                    priority=required_edge,
                 )
                 if mode == "star":
                     hub_id = root
@@ -682,9 +734,14 @@ def topology_proposals(
                     preferred,
                     settings.transformation_budget,
                     settings.max_closure_cycle,
+                    priority=required_edge,
                 )
             else:
-                edges = preferred
+                edges = (
+                    retain_tree_edge(preferred, required_edge)
+                    if required_edge and mode == "spanning_tree"
+                    else preferred
+                )
                 trial_graph = nx.Graph((e.source_id, e.target_id) for e in edges)
                 covered = set().union(*map(set, nx.cycle_basis(trial_graph)))
             network = Network.model_validate(
@@ -762,6 +819,14 @@ def topology_proposals(
                 row["warnings"].append(
                     f"Some ligand pairs are {distance} transformations apart"
                 )
+            if required_edge is not None:
+                partner = next(iter(required_edge.pair - {reference}))
+                row["priority_comparison"] = {
+                    "ligand_id": partner,
+                    "ligand": planner.nodes[partner].display_name,
+                    "edge_id": required_edge.edge_id,
+                    "experimental_ddg": values[partner] - values[reference],
+                }
             variants[mode] = network
         except (ValueError, RuntimeError, nx.NetworkXException) as error:
             row["warnings"].append(str(error))

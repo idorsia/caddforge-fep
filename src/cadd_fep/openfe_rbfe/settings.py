@@ -63,29 +63,54 @@ class RbfeConfig(BaseConfig):
     validation_sdf: Path | None = Field(None, title="Affinity dataset (SDF)")
     validation_topology: ValidationTopology | None = Field(
         None,
-        title="Validation map topology",
-        description="Choose a topology before selecting compounds. Automatic compares all four.",
+        title="Network shape",
         json_schema_extra={
+            "x-advanced": True,
+            "x-help": "Automatic compares four layouts. A star connects every compound directly to one central compound.",
             "x-enum-labels": {
                 "automatic": "Automatic (compare four topologies)",
                 "__null": "Use planning preset",
                 **TOPOLOGIES,
-            }
+            },
         },
     )
     validation: ValidationSettings | None = Field(None, title="Experimental affinity")
     reference: str | None = Field(
-        None, title="Reference (record number, name, or ligand ID)"
+        None,
+        title="Reference compound",
+        description="Optional. Enter its SDF record number, unique name, or ligand ID.",
+        json_schema_extra={
+            "x-help": "The planner includes this compound and uses it as the baseline for affinity comparisons."
+        },
+    )
+    prioritize_reference_analogue: bool = Field(
+        False,
+        title="Prioritize a close analogue of the reference",
+        description="With a reference, give one ligand slot to the eligible close analogue with the largest measured affinity difference.",
+        json_schema_extra={"x-widget": "checkbox"},
     )
     star_hub: str | None = Field(
         None,
-        title="Star hub (record number, name, or ligand ID)",
-        description="Optional. Star planning uses the reference as hub when specified, or searches for one.",
+        title="Star hub",
+        description="Optional. Enter its SDF record number, unique name, or ligand ID.",
+        json_schema_extra={
+            "x-advanced": True,
+            "x-help": "Every compound in a star connects directly to the hub. By default, the planner uses the reference or chooses a hub.",
+        },
     )
     proposal_job_id: str | None = None
     manual_pairs: list[ManualPair] = Field(default_factory=list)
     allow_charge_change: bool | None = None
-    minimum_mapping_score: float | None = Field(None, ge=0, le=1)
+    minimum_mapping_score: float | None = Field(
+        None,
+        ge=0,
+        le=1,
+        title="Minimum mapping score",
+        json_schema_extra={
+            "x-advanced": True,
+            "x-help": "The planner filters out atom mappings below this score. Leave blank to use 0.40 for a new network.",
+        },
+    )
     selected_ligands: list[str] = Field(default_factory=list)
     settings_overrides: dict[str, Any] = Field(default_factory=dict)
     complex_padding_nm: float | None = Field(None, gt=0)
@@ -100,6 +125,12 @@ class RbfeConfig(BaseConfig):
 
     @model_validator(mode="after")
     def validate_inputs(self) -> RbfeConfig:
+        if self.prioritize_reference_analogue and (
+            self.validation_sdf is None or not (self.reference or "").strip()
+        ):
+            raise ValueError(
+                "Choose an affinity dataset and enter a reference compound to prioritize a close analogue"
+            )
         if self.validation_sdf is not None:
             if (
                 self.operation_mode != "plan"

@@ -89,7 +89,7 @@ export function mount(host, initial) {
   function setDirty(value, patch) {
     dirty = value;
     context.setDirty(value, patch);
-    save.disabled = busy || !editor.getNetwork() || !dirty || previewMode !== null;
+    save.disabled = busy || !editor.getNetwork() || !dirty || previewMode !== null || staleDataset();
     try {
       if (value) localStorage.setItem(storageKey, JSON.stringify({
         network: editor.getNetwork(), reviewSelection, appliedDataset,
@@ -115,7 +115,7 @@ export function mount(host, initial) {
       busy = false;
       for (const element of [toolbar, fields, connections, compare, graphHost]) element.inert = false;
       context.setBusy(false);
-      save.disabled = !dirty || previewMode !== null;
+      save.disabled = !dirty || previewMode !== null || staleDataset();
     }
   }
 
@@ -331,6 +331,7 @@ export function mount(host, initial) {
     status.textContent = network ? 'Review the updated network.' : 'Review the proposed network.';
   }));
   const save = button('Save network', () => void work('Validating network…', async () => {
+    if (staleDataset()) throw new Error('Generate and use a map for the updated inputs before saving.');
     const network = {...editor.getNetwork()};
     if (groups.length > 1) {
       network.selected_edge_ids = network.edges.filter(edge =>
@@ -354,6 +355,7 @@ export function mount(host, initial) {
     setDirty(false, {
       network_bundle: result.path, protein_pdb: null, ligand_sdfs: [], input_networks: [],
       cofactor_sdfs: [], operation_mode: 'run', compare_topologies: false, validation_sdf: null,
+      prioritize_reference_analogue: false,
     });
     renderCompare();
     status.textContent = 'Reviewed network saved.';
@@ -555,8 +557,13 @@ export function mount(host, initial) {
       validation: config.validation, cofactor_sdfs: config.cofactor_sdfs || [],
       validation_topology: config.validation_topology ?? config.planning_mode ?? 'automatic',
       reference: config.reference, star_hub: config.star_hub,
+      ...(config.prioritize_reference_analogue ? {prioritize_reference_analogue: true} : {}),
       allow_charge_change: config.allow_charge_change, minimum_mapping_score: config.minimum_mapping_score,
     };
+  }
+
+  function staleDataset() {
+    return Boolean(appliedDataset && appliedDataset !== JSON.stringify(datasetInputs()));
   }
 
   function rememberPreview(value) {
@@ -566,13 +573,94 @@ export function mount(host, initial) {
     } catch { /* The preview remains available until this editor closes. */ }
   }
 
-  function fetchPreview(id, mode) {
-    const query = mode ? `?topology=${encodeURIComponent(mode)}` : '';
+  function fetchPreview(id, mode, options = {}) {
+    const query = mode ? `?${new URLSearchParams({topology: mode, ...options})}` : '';
     return context.apiGet(`${endpoint}/dataset-preview/${encodeURIComponent(id)}${query}`, {signal: context.signal});
+  }
+
+  function renderReferenceComparisons(mode) {
+    const reference = topologyReport.reference_comparisons;
+    if (!reference || !mode) return;
+    const preview = datasetPreview;
+    const job = context.config.proposal_job_id;
+    const get = options => preview ? fetchPreview(preview, mode, options)
+      : request('proposals', {job_id: job, topology: mode, ...options});
+    const priority = topologyReport.options.find(option => option.topology === mode)?.priority_comparison;
+    if (priority) text(compare, `Priority comparison: ${reference.ligand} and ${priority.ligand}.`);
+    const panel = document.createElement('details');
+    panel.className = 'advanced';
+    compare.append(panel);
+    text(panel, 'Reference comparisons', 'summary');
+    if (appliedDataset && !previewMode) text(panel, 'These comparisons describe the generated map before any edits.', 'small');
+    text(panel, `Differences from ${reference.ligand}. Negative values indicate stronger ${reference.apparent_affinity ? 'apparent ' : ''}affinity.`, 'small');
+    const body = document.createElement('div');
+    panel.append(body);
+    async function load(offset, navigation = false) {
+      body.replaceChildren();
+      body.setAttribute('aria-busy', 'true');
+      text(body, 'Loading comparisons…');
+      try {
+        const {items, total} = await get({comparison_offset: offset});
+        if (!body.isConnected || context.signal.aborted) return;
+        body.replaceChildren();
+        if (!total) {
+          text(body, 'No other compounds are available to compare.');
+          return;
+        }
+        const scroll = document.createElement('div');
+        scroll.className = 'table-scroll';
+        body.append(scroll);
+        const table = document.createElement('table');
+        table.className = 'data-table';
+        table.setAttribute('aria-label', 'Reference comparisons');
+        scroll.append(table);
+        const heading = table.createTHead().insertRow();
+        for (const label of ['Compound', `${reference.apparent_affinity ? 'Apparent' : 'Experimental'} ΔΔG (kcal/mol)`, 'Status', 'Mapping']) {
+          const header = text(heading, label, 'th');
+          header.scope = 'col';
+        }
+        const rows = table.createTBody();
+        for (const item of items) {
+          const row = rows.insertRow();
+          text(row, `${item.ligand} (record ${item.record})`, 'td');
+          text(row, item.experimental_ddg === '' ? 'No measured affinity' : Number(item.experimental_ddg).toFixed(2), 'td');
+          text(row, item.priority === 'True' ? `Priority · ${item.status}` : item.status, 'td');
+          const cell = row.insertCell();
+          if (item.edge_id) button('View mapping', () => void work('Opening atom mapping…', async () => {
+            const mapping = await get({edge_id: item.edge_id});
+            if (body.isConnected && !context.signal.aborted) {
+              mappingViewer.open(mapping.edge, mapping.first, mapping.second, mapping.source_name, mapping.target_name);
+              status.textContent = 'Viewing the recorded atom mapping.';
+            }
+          }), cell);
+        }
+        const page = text(body, `Comparisons ${offset + 1}–${offset + items.length} of ${total}`);
+        page.tabIndex = -1;
+        if (offset || total > items.length) {
+          button('Previous', () => void load(Math.max(0, offset - 50), true), body).disabled = offset === 0;
+          button('Next', () => void load(offset + 50, true), body).disabled = offset + items.length >= total;
+        }
+        if (navigation) page.focus();
+      } catch (error) {
+        if (body.isConnected && !context.signal.aborted) {
+          body.replaceChildren();
+          text(body, error.message || 'Reference comparisons are unavailable.');
+          button('Retry', () => void load(offset), body);
+        }
+      } finally {
+        body.removeAttribute('aria-busy');
+      }
+    }
+    panel.addEventListener('toggle', () => {
+      if (panel.open && !body.hasChildNodes()) void load(0);
+    });
   }
 
   async function generateDatasetPreview(previous = null) {
     const payload = datasetInputs();
+    if (payload.prioritize_reference_analogue && !payload.reference?.trim()) {
+      throw new Error('Enter a reference compound in Inputs to prioritize a close analogue.');
+    }
     const basis = JSON.stringify(payload);
     try {
       const {preview_id: id} = previous || await request('dataset-preview', payload);
@@ -589,7 +677,9 @@ export function mount(host, initial) {
       topologyReport = result.report;
       const preferred = result.report.selected;
       if (preferred && !appliedDataset) {
-        previews.set(preferred, await fetchPreview(id, preferred));
+        const candidate = await fetchPreview(id, preferred);
+        if (context.signal.aborted || basis !== JSON.stringify(datasetInputs())) return;
+        previews.set(preferred, candidate);
         previewMode = preferred;
       }
       renderCompare();
@@ -614,7 +704,7 @@ export function mount(host, initial) {
     save.hidden = dataset && !appliedDataset;
     showNetworkPreview(active);
     build.disabled = Boolean(active) || Boolean(attachmentError);
-    save.disabled = busy || !dirty || Boolean(active);
+    save.disabled = busy || !dirty || Boolean(active) || staleDataset();
     if (attachmentError) {
       text(compare, attachmentError);
       button('Back to Inputs', () => context.goToInputs(), compare);
@@ -630,6 +720,7 @@ export function mount(host, initial) {
           ? 'The planner selects compounds for this topology and reports affinity coverage.'
           : 'The planner compares four topologies and reports which affinity bins each one can cover.';
       text(compare, description);
+      if (staleDataset()) text(compare, 'The inputs changed. Generate and use an updated map before saving.');
       if ((!appliedDataset && dirty) || context.config.network_bundle || context.config.input_networks?.length) {
         text(compare, 'A structure-based network is still attached to this draft.');
         button('Start a fresh dataset plan', () => {
@@ -670,7 +761,7 @@ export function mount(host, initial) {
     const requested = (publishedComparison || datasetPreview) && topologyReport.requested_topology !== 'automatic'
       ? topologyReport.requested_topology : null;
     text(compare, requested ? 'Planned validation map' : datasetPreview ? 'Validation map options' : 'Compare topologies', 'h3');
-    if (datasetPreview) text(compare, 'Preview a map, apply it, then save the network before continuing to the calculation.');
+    if (datasetPreview) text(compare, 'Preview a map, choose Use this map, then save the network before continuing.');
     if (topologyReport.eligible_records > topologyReport.candidate_records) {
       text(compare, `Mapped a shortlist of ${topologyReport.candidate_records} from ${topologyReport.eligible_records} eligible poses. Coverage reflects that search.`, 'small');
     }
@@ -721,10 +812,12 @@ export function mount(host, initial) {
       const show = () => {
         previewMode = option.topology;
         renderCompare();
-        status.textContent = 'Previewing an alternative. Apply it to use those transformations.';
+        status.textContent = option.artifact || previews.has(option.topology)
+          ? 'Previewing a map. Choose Use this map to keep it.'
+          : 'This option has no usable map. Review the comparison evidence.';
       };
       const card = button(label, () => {
-        if (previews.has(option.topology)) {
+        if (previews.has(option.topology) || !option.artifact) {
           show();
           compare.querySelector('[aria-pressed="true"]')?.focus();
         } else void work('Opening topology preview…', async () => {
@@ -740,7 +833,7 @@ export function mount(host, initial) {
       card.className = 'backend-card rbfe-proposal-card';
       card.setAttribute('aria-pressed', String(option.topology === previewMode));
       const available = previews.has(option.topology) || Boolean(option.artifact);
-      card.disabled = !available;
+      card.disabled = !available && !topologyReport.reference_comparisons;
       const mapped = option.mapped_ligands ?? option.ligands;
       const groups = option.mapped_components > 1 ? ` · ${option.mapped_components} groups` : '';
       text(card, available ? `${mapped}/${option.ligands} mapped · ${option.transformations} edges${groups}` : 'Unavailable', 'small');
@@ -760,7 +853,17 @@ export function mount(host, initial) {
       button('Regenerate validation maps', () => void work('Selecting compounds and scoring atom mappings…',
         () => generateDatasetPreview()), compare);
     }
-    if (!info || !candidate) return;
+    if (topologyReport.reference_comparisons) {
+      const mode = previewMode || (appliedDataset && current?.topology)
+        || topologyReport.selected || topologyReport.options[0]?.topology;
+      renderReferenceComparisons(mode);
+    }
+    if (!info || !candidate) {
+      if (info && topologyReport.reference_comparisons) {
+        info.warnings.forEach(warning => text(compare, warning, 'small'));
+      }
+      return;
+    }
     const details = document.createElement('div');
     details.className = 'rbfe-proposal-detail rbfe-proposal-detail-inline';
     compare.append(details);
@@ -803,7 +906,7 @@ export function mount(host, initial) {
     const ligands = difference('nodes', 'ligand_id'), edges = difference('edges', 'edge_id');
     text(description, `Changes: +${ligands[0]} / −${ligands[1]} ligands, +${edges[0]} / −${edges[1]} transformations.`);
     const applied = previous?.topology === previewMode && ![...ligands,...edges].some(Boolean);
-    const apply = button(applied ? 'Applied to network' : 'Apply topology', () => {
+    const apply = button(applied ? 'Applied to network' : datasetPreview ? 'Use this map' : 'Apply topology', () => {
       if (dirty && !window.confirm('Replace the current unsaved network edits with this topology?')) return;
       const copy = {network: structuredClone(previewCanvas.getNetwork())};
       previewMode = null;
@@ -915,8 +1018,7 @@ export function mount(host, initial) {
   try {
     const previous = JSON.parse(localStorage.getItem(storageKey) || 'null');
     const basis = JSON.stringify(datasetInputs());
-    if (previous?.network && (!previous.inputBasis || previous.inputBasis === sourceBasis())
-        && (!previous.appliedDataset || previous.appliedDataset === basis)) {
+    if (previous?.network && (!previous.inputBasis || previous.inputBasis === sourceBasis())) {
       appliedDataset = previous.appliedDataset || null;
       setNetwork(previous, true);
       reviewSelection = previous.reviewSelection;
@@ -941,7 +1043,13 @@ export function mount(host, initial) {
         ));
       context = next;
       controls.forEach(control => control.update());
-      if (refresh) renderCompare();
+      if (refresh) {
+        if (datasetPreview || appliedDataset) {
+          resetComparison();
+          rememberPreview(null);
+        }
+        renderCompare();
+      }
     },
     dispose() {
       mappingViewer.dispose();

@@ -51,6 +51,7 @@ from .proposals import (
     shortlist,
     topology_proposals,
 )
+from .reference_selection import REPORT_FIELDS, REPORT_NAME, comparison_rows
 from .settings import RbfeConfig, repeat_count
 
 logger = logging.getLogger(__name__)
@@ -189,6 +190,7 @@ def _publish_proposals(config: RbfeConfig, out: Path) -> dict[str, Path]:
     base, _ = _planning_inputs(config)
     settings = config.validation if config.validation_sdf is not None else None
     records = []
+    reference_scores: dict[str, float | None] = {}
     if settings:
         report_stage("Read and validate affinity records")
         nodes, records = read_dataset(config.validation_sdf, settings)
@@ -228,6 +230,10 @@ def _publish_proposals(config: RbfeConfig, out: Path) -> dict[str, Path]:
             all_bins=bins,
             affinity_values=values,
             modes=modes,
+            prioritize_reference_analogue=config.prioritize_reference_analogue,
+            reference_scores=reference_scores
+            if settings and reference in values
+            else None,
         )
     else:
         variants = {}
@@ -244,6 +250,8 @@ def _publish_proposals(config: RbfeConfig, out: Path) -> dict[str, Path]:
         recommendation = max(
             (row for row in details if row["topology"] in variants),
             key=lambda row: (
+                bool(row.get("priority_comparison")),
+                abs(row.get("priority_comparison", {}).get("experimental_ddg", 0)),
                 coverage(
                     [n.ligand_id for n in variants[row["topology"]].nodes],
                     bins,
@@ -258,6 +266,36 @@ def _publish_proposals(config: RbfeConfig, out: Path) -> dict[str, Path]:
     chosen = requested if requested in TOPOLOGIES else recommendation
     out.mkdir(parents=True, exist_ok=True)
     outputs = {"topology_report": out / "topologies.json"}
+    reference_summary = None
+    if settings and reference in values:
+        ref = next(node for node in nodes if node.ligand_id == reference)
+        shortlisted_ids = {node.ligand_id for node in candidates}
+        apparent = settings.measurement in {"IC50", "pIC50"}
+        reference_summary = {
+            "ligand": ref.display_name,
+            "ligand_id": reference,
+            "apparent_affinity": apparent,
+            "prioritization_requested": config.prioritize_reference_analogue,
+        }
+        outputs["reference_comparisons"] = table(
+            out / REPORT_NAME,
+            list(REPORT_FIELDS),
+            [
+                item
+                for row in details
+                for item in comparison_rows(
+                    row["topology"],
+                    variants.get(row["topology"]),
+                    nodes,
+                    ref,
+                    shortlisted_ids,
+                    reference_scores,
+                    base.minimum_score,
+                    row.get("priority_comparison", {}).get("edge_id"),
+                    apparent=apparent,
+                )
+            ],
+        )
     for row in details:
         mode = row["topology"]
         if mode in variants:
@@ -278,6 +316,11 @@ def _publish_proposals(config: RbfeConfig, out: Path) -> dict[str, Path]:
             "options": details,
             "candidate_records": len(candidates),
             "eligible_records": len(nodes),
+            **(
+                {"reference_comparisons": reference_summary}
+                if reference_summary
+                else {}
+            ),
         },
     )
     if settings:

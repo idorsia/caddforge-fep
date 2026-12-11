@@ -26,7 +26,7 @@ from caddforge.gui import (
     GuiSettingsSpec,
     GuiToolSpec,
 )
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from .affinity import ValidationSettings
@@ -47,6 +47,7 @@ from .proposals import (
     suggest_connections,
     topology_proposals,
 )
+from .reference_selection import REPORT_NAME, comparison_page
 from .settings import (
     ManualPair,
     RbfeConfig,
@@ -190,6 +191,8 @@ def compare_topologies(payload: TopologyPreviewRequest) -> dict:
 class ProposalRequest(BaseModel):
     job_id: str
     topology: str | None = None
+    comparison_offset: int | None = Field(None, ge=0, le=10_000)
+    edge_id: str | None = Field(None, pattern=r"^edge-[0-9a-f]{24}$")
 
 
 class DatasetPreviewInputs(BaseModel):
@@ -199,6 +202,7 @@ class DatasetPreviewInputs(BaseModel):
     validation_topology: ValidationTopology = "automatic"
     cofactor_sdfs: list[Path] = Field(default_factory=list)
     reference: str | None = None
+    prioritize_reference_analogue: bool = False
     star_hub: str | None = None
     allow_charge_change: bool | None = None
     minimum_mapping_score: float | None = Field(None, ge=0, le=1)
@@ -208,7 +212,10 @@ class DatasetPreviewInputs(BaseModel):
 def start_dataset_preview(payload: DatasetPreviewInputs, request: Request) -> dict:
     """Plan with the same worker routine as the CLI without registering a job."""
     state_root = request.app.state.workbench.state_root
-    config = RbfeConfig(operation_mode="plan", **payload.model_dump())
+    try:
+        config = RbfeConfig(operation_mode="plan", **payload.model_dump())
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
     with _dataset_lock:
         if any(not future.done() for _, future in _dataset_previews.values()):
             raise HTTPException(
@@ -235,9 +242,41 @@ def _open_proposal(report_path: Path, report: dict, topology: str) -> Network:
     return load_bundle(path)
 
 
+def _proposal_details(
+    report_path: Path,
+    report: dict,
+    topology: str,
+    comparison_offset: int | None,
+    edge_id: str | None,
+) -> dict:
+    if comparison_offset is not None:
+        path = (report_path.parent / REPORT_NAME).resolve()
+        if (
+            not report.get("reference_comparisons")
+            or path.parent != report_path.parent
+            or not any(row["topology"] == topology for row in report["options"])
+        ):
+            raise ValueError("Reference comparisons are unavailable for this map")
+        return comparison_page(path, topology, comparison_offset)
+    network = _open_proposal(report_path, report, topology)
+    if edge_id is None:
+        return _payload(network)
+    edge = next(item for item in network.edges if item.edge_id == edge_id)
+    planner = Planner(network)
+    return {
+        **_mapped_edge(edge, planner),
+        "source_name": planner.nodes[edge.source_id].display_name,
+        "target_name": planner.nodes[edge.target_id].display_name,
+    }
+
+
 @router.get("/dataset-preview/{preview_id}")
 def dataset_preview(
-    preview_id: str, request: Request, topology: ValidationTopology | None = None
+    preview_id: str,
+    request: Request,
+    topology: ValidationTopology | None = None,
+    comparison_offset: int | None = Query(None, ge=0, le=10_000),
+    edge_id: str | None = Query(None, pattern=r"^edge-[0-9a-f]{24}$"),
 ) -> dict:
     state_root = request.app.state.workbench.state_root
     try:
@@ -254,8 +293,9 @@ def dataset_preview(
             report = json.loads(report_path.read_text())
             if topology is None:
                 return {"status": "ready", "report": report}
-            network = _open_proposal(report_path, report, topology)
-        return _payload(network)
+            return _proposal_details(
+                report_path, report, topology, comparison_offset, edge_id
+            )
     except (ValueError, OSError, RuntimeError, KeyError, StopIteration) as error:
         raise HTTPException(422, str(error) or "Topology unavailable") from error
 
@@ -285,7 +325,13 @@ def open_proposals(payload: ProposalRequest, request: Request) -> dict:
         report_path, report = _topology_report(job, result)
         if payload.topology is None:
             return report
-        return _payload(_open_proposal(report_path, report, payload.topology))
+        return _proposal_details(
+            report_path,
+            report,
+            payload.topology,
+            payload.comparison_offset,
+            payload.edge_id,
+        )
     except (ValueError, OSError, RuntimeError, KeyError, StopIteration) as error:
         raise HTTPException(422, str(error) or "Topology unavailable") from error
 
@@ -438,6 +484,12 @@ def review(config: RbfeConfig) -> dict:
     rows["Reviewed network"] = config.network_bundle.name
     rows["Prepared receptor"] = network.receptor_filename or "Embedded receptor"
     rows["Ligands selected"] = f"{len(ligands)} of {len(network.nodes)}"
+    if network.reference_id:
+        rows["Reference compound"] = next(
+            node.display_name
+            for node in network.nodes
+            if node.ligand_id == network.reference_id
+        )
     sources = sorted({node.source_key for node in ligands})
     extra_sources = f" and {len(sources) - 10} more" if len(sources) > 10 else ""
     rows["Ligand sources"] = ", ".join(sources[:10]) + extra_sources
@@ -633,14 +685,15 @@ def tool_spec() -> GuiToolSpec:
                         "Affinity dataset",
                         (
                             "validation_sdf",
-                            "validation_topology",
-                            "validation",
                             "reference",
+                            "prioritize_reference_analogue",
+                            "validation",
+                            "validation_topology",
                             "star_hub",
                             "minimum_mapping_score",
                         ),
                         step="inputs",
-                        description="Use one comparable assay and prepared poses in the receptor coordinate frame. Choose Star to select only compounds that map directly to the hub.",
+                        description="Use prepared 3D poses aligned to the receptor and measurements from one comparable assay.",
                     ),
                     GuiFieldGroup(
                         "Saved network",

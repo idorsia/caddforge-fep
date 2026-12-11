@@ -342,6 +342,124 @@ def test_workbench_plans_dataset_in_background_without_submitting(
 @pytest.mark.skipif(
     installed_openfe_version() != "1.13.0", reason="Requires qualified OpenFE"
 )
+def test_priority_comparison_is_kept_and_explained(tmp_path, series, monkeypatch):
+    import csv
+
+    from cadd_fep.openfe_rbfe.gui import _proposal_details
+    from cadd_fep.openfe_rbfe.settings import RbfeConfig
+    from cadd_fep.openfe_rbfe.workflow import _publish_proposals
+
+    receptor = tmp_path / "prepared.pdb"
+    receptor.write_text("ATOM      1  CA  ALA A   1       0.000   0.000   0.000\n")
+    dataset = tmp_path / "dataset.sdf"
+    with Chem.SDWriter(str(dataset)) as writer:
+        for node, value in zip(series, ("10", "100000", "10", "11")):
+            mol = node.molecule()
+            mol.SetProp("_Name", node.display_name)
+            mol.SetProp("IC50", value)
+            writer.write(mol)
+
+    def propose(self, source, target):
+        a, b = self.nodes[source], self.nodes[target]
+        return [
+            ring_edges(
+                a,
+                b,
+                0.8
+                if {a.source_record_index, b.source_record_index} == {1, 4}
+                else 0.95,
+            )
+        ]
+
+    monkeypatch.setattr(Planner, "propose", propose)
+    config = {
+        "operation_mode": "plan",
+        "protein_pdb": receptor,
+        "validation_sdf": dataset,
+        "reference": "1",
+        "validation": {
+            "affinity_field": "IC50",
+            "measurement": "IC50",
+            "ligand_budget": 2,
+            "transformation_budget": 1,
+        },
+    }
+    default = _publish_proposals(RbfeConfig(**config), tmp_path / "default")
+    assert {
+        node.source_record_index
+        for node in load_bundle(default["network_bundle"]).nodes
+    } == {1, 2}
+    outputs = _publish_proposals(
+        RbfeConfig(**config, prioritize_reference_analogue=True), tmp_path / "priority"
+    )
+    report_path = outputs["topology_report"]
+    report = json.loads(report_path.read_text())
+    network = load_bundle(outputs["network_bundle"])
+    assert {node.source_record_index for node in network.nodes} == {1, 4}
+    assert len(network.edges) == 1
+    assert report["reference_comparisons"]["apparent_affinity"]
+    assert all(
+        row["priority_comparison"]["ligand"] == "Ligand 4" for row in report["options"]
+    )
+    with outputs["reference_comparisons"].open(newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert {row["record"] for row in rows if row["priority"] == "True"} == {"4"}
+    assert float(rows[0]["experimental_ddg"]) == pytest.approx(0.05647, abs=0.0001)
+    page = _proposal_details(report_path, report, report["selected"], 0, None)
+    assert page["total"] == 3
+    assert page["items"][0]["edge_id"] == network.edges[0].edge_id
+    mapping = _proposal_details(
+        report_path, report, report["selected"], None, network.edges[0].edge_id
+    )
+    assert mapping["edge"]["edge_id"] == network.edges[0].edge_id
+    assert {mapping["source_name"], mapping["target_name"]} == {"Ligand 1", "Ligand 4"}
+
+    star = _publish_proposals(
+        RbfeConfig(
+            **config,
+            validation_topology="star",
+            star_hub="2",
+            prioritize_reference_analogue=True,
+        ),
+        tmp_path / "fixed-hub",
+    )
+    star_report = json.loads(star["topology_report"].read_text())
+    assert "priority_comparison" not in star_report["options"][0]
+    assert {
+        node.source_record_index for node in load_bundle(star["network_bundle"]).nodes
+    } == {1, 2}
+
+    no_map = _publish_proposals(
+        RbfeConfig(
+            **config, minimum_mapping_score=0.97, prioritize_reference_analogue=True
+        ),
+        tmp_path / "no-map",
+    )
+    assert "network_bundle" not in no_map
+    no_map_report = json.loads(no_map["topology_report"].read_text())
+    assert no_map_report["selected"] is None
+    evidence = _proposal_details(
+        no_map["topology_report"], no_map_report, "star", 0, None
+    )
+    assert {row["status"] for row in evidence["items"]} == {
+        "Direct mapping below cutoff"
+    }
+
+
+def test_required_edge_replaces_weakest_cycle_edge(series):
+    from cadd_fep.openfe_rbfe.reference_selection import retain_tree_edge
+
+    left, middle, right, _ = series
+    strong = ring_edges(left, middle, 0.95)
+    weak = ring_edges(middle, right, 0.9)
+    required = ring_edges(left, right, 0.8)
+    retained = retain_tree_edge([strong, weak], required)
+    assert {edge.edge_id for edge in retained} == {strong.edge_id, required.edge_id}
+
+
+@pytest.mark.skipif(
+    installed_openfe_version() != "1.13.0", reason="Requires qualified OpenFE"
+)
 def test_forced_dataset_star_selects_spokes_before_publishing(
     tmp_path, series, monkeypatch
 ):
