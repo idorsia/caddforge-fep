@@ -36,6 +36,7 @@ Notes:
 ## Implemented Tools
 - [`rbfe`](#tool-rbfe)
 - [`openfe-abfe`](#tool-openfe-abfe)
+- [Extend selected ABFE states](#extend-selected-abfe-states)
 - [`openfe-rbfe-septop`](#tool-openfe-rbfe-septop)
 
 ## Tool: `rbfe`
@@ -97,6 +98,69 @@ diagnostics to inspect recorded convergence, overlap, replica exchange,
 structure, and repeat variability. Treat review flags as evidence to inspect.
 Each connected ranking uses its own relative zero. Campaign recovery preserves
 committed tasks and starts fresh attempts for stopped incomplete tasks.
+
+## Extend selected ABFE states
+
+The unreleased `fep/openfe-abfe-extend` CLI and Python workflow adds sampling to
+one completed replica-exchange leg and repeat in a new job. Neutral ABFE works
+locally. Use the same OpenFE 1.13.0 environment for parent and extension. Keep
+the registered parent and its full native work directory. Find the decimal
+repeat key in `results/result_record.json` under
+`extra.extension_receipt.legs.complex`. Select a contiguous range of zero-based
+state IDs. For example, save the following as `extend.yaml` and substitute
+the real job and repeat IDs.
+
+```yaml
+parent_job_id: completed-job-id
+leg: complex
+repeat_id: "123456789"
+state_ids: [18, 19, 20, 21, 22, 23]
+additional_sampling_per_state: 10 nanosecond
+backend: local
+```
+
+Run `caddforge run fep openfe-abfe-extend --config extend.yaml`, or use Python.
+
+```python
+from caddforge.core.execution import submit_workflow
+from caddforge.plugins import get_tool
+
+tool = get_tool("fep", "openfe-abfe-extend")
+cfg = tool.config_cls.from_yaml("extend.yaml")
+job = submit_workflow(tool.workflow_cls(cfg), cfg, backend_name=cfg.backend)
+```
+
+For Slurm use `backend: slurm` and the same absolute `slurm_env_pack_path` as
+the parent, accessible on the controller and worker. The submission environment
+needs the matching scientific stack. The worker verifies the launched pack digest,
+OpenFE Python source digest, package versions and OpenMM platform settings.
+Preflight reads the full energy matrix and checks the last committed checkpoint.
+Allow sufficient memory and scratch for both reporters and all-state energies.
+Retain the parent until the child finishes. Use a separate empty run directory.
+
+Only single-generation swap-all runs with complete cross-energies, one walker
+per sampled state, stored Langevin moves and a matching full final checkpoint
+are eligible. Choose a duration of at least two whole parent iterations in ps
+or ns. The tool checks restored reduced-energy differences within 0.001 kT and
+native parent MBAR agreement within 0.0001 kcal/mol. The child starts from the
+selected walkers' full positions, boxes and velocities. Stored moves that
+reassign velocities retain that behavior. Stochastic streams are fresh.
+Missing receipts, older runs, exports alone and incompatible environments
+require a new eligible parent. Check `extra.extension_unavailable` for the
+reason. Charged-system coverage uses a synthetic archived co-ion and restraints.
+Stock OpenFE 1.13.0 still rejects charged ABFE preparation.
+
+Use `results/extension/lineage.json` to interpret `extension.nc` and `full.nc`.
+The files record walker and evaluation maps, analysis atom indices, exchange
+statistics, coordinates, per-iteration checkpoints, runtime and hashes.
+Native parent selection and decorrelated child iterations after initialization
+determine the MBAR counts. Compare the sampled segment, pooled fit, time
+blocks, adjacent overlap and walker visits. A single-state segment has a
+trivial zero self-difference. The binding cycle subtracts the mean corrected
+complex free energy from the solvent mean, replacing just one leg estimate.
+Within-fit errors and between-repeat spread have different meanings. Inspect
+mixing and overlap before interpreting results. Each extension stands alone.
+Do not pool sibling extensions or count them as independent repeats.
 
 ## Tool: `openfe-abfe`
 

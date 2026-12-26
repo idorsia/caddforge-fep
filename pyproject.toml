@@ -26,6 +26,7 @@ caddforge-fep-check = "cadd_fep.profile_check:main"
 [project.entry-points."caddforge.tools"]
 fep-rbfe = "cadd_fep.openfe_rbfe.tool:RbfeTool"
 fep-openfe-abfe = "cadd_fep.tool:OpenfeAbfeTool"
+fep-openfe-abfe-extend = "cadd_fep.tool:OpenfeAbfeExtensionTool"
 fep-openfe-rbfe-septop = "cadd_fep.tool:OpenfeRbfeSeptopTool"
 
 [project.entry-points."caddforge.gui_extensions"]
