@@ -1929,7 +1929,7 @@ class FepGuiExtension:
         hybrid_tool_spec(),
         GuiToolSpec("fep/openfe-rbfe-septop", "OpenFE SepTop RBFE", "Plan ligand transformations and run relative binding free-energy calculations.",
                     "Free energy", "network",
-                    groups=(GuiFieldGroup("Protocol", ("operation_mode", "protocol_repeats", "run_quickrun", "partial_charge_method", "settings_overrides")),),
+                    groups=(GuiFieldGroup("Protocol", ("operation_mode", "run_quickrun", "partial_charge_method")),),
                     editors=(GuiEditorSpec("network", "Network", "workbench_network.js", config_fields=("existing_network_path", "portable_network")),),
                     results=(GuiResultView("network"), GuiResultView("metrics")),
                     settings=(GuiSettingsSpec("settings_overrides", "SepTop simulation settings", septop_settings.describe, ("protocol_repeats",)),),
