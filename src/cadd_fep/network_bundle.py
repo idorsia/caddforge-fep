@@ -67,7 +67,7 @@ def write_bundle(path: Path, protocol: str, files: Mapping[str, Path | bytes]) -
                 with source, archive.open(name, "w", force_zip64=True) as target:
                     hashes[name] = _copy_and_hash(source, target)
             archive.writestr(
-                MANIFEST,
+                ZipInfo(MANIFEST),  # Fixed timestamp for reproducible reviewed bundle hashes.
                 json.dumps(
                     {
                         "format": BUNDLE_FORMAT,

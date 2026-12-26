@@ -67,6 +67,7 @@ jobs:
           if ! python -c "from caddforge.host.conformance import Client"; then
             python -m pip --isolated install --force-reinstall --no-deps "git+https://github.com/idorsia/caddforge-core.git@04a99bb06a821a7f0c336ccdba1cc0d56c29ccdf"
           fi
+          python -m pip --isolated install --force-reinstall --no-deps "git+https://github.com/idorsia/caddforge-gui.git@6b2224339c204c55fe9754944ab2e9242fb4d5e1"
       - name: Test installed wheel outside the checkout
         env:
           MPLBACKEND: Agg

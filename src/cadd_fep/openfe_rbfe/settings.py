@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from caddforge.config import BaseConfig
+from ..portable_network import NetworkSelection
 from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from ..openfe_abfe.defaults import coerce_setting_value
@@ -50,6 +51,7 @@ class RbfeConfig(BaseConfig):
 
     _resume_job_id: str | None = PrivateAttr(default=None)
 
+    portable_network: NetworkSelection | None = None
     operation_mode: Literal["plan", "run"] = "run"
     network_bundle: Path | None = Field(None, title="Reviewed network")
     protein_pdb: Path | None = Field(None, title="Prepared receptor (PDB)")

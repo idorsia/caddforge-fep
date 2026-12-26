@@ -616,3 +616,32 @@ The portable profile is narrower than standalone engine capability checks.
 Recheck the reviewed version and resource availability on the worker.
 A successful profile check does not establish GPU support, force-field
 coverage of a specific ligand, convergence or a completed free-energy run.
+
+### Scoped network planning (unreleased)
+
+With matching Core and GUI sources, discover `fep/rbfe` (Hybrid) or
+`fep/openfe-rbfe-septop` and require `editor.v1`. Bind one prepared
+`receptor` PDB and one `ligands` SDF with at least two positioned 3D
+records in that receptor frame. The producer checks file structure.
+The scientist must verify the binding site and coordinate frame.
+Set `operation_mode` to `plan` and start the editor with the draft.
+The planning probe checks package versions and Hybrid mapper metadata.
+The editor invokes the native planner. Worker readiness additionally
+constructs protocol defaults and loads the force field in one process.
+
+Use the one-based record positions, identifiers and molecule drawings to
+review transformations. Hybrid atom mappings use zero-based indices in
+the prepared molecules, including explicit hydrogens. Selecting a weak
+mapping explicitly accepts it. Keep each planned component connected.
+The editor supports selection from the proposed edges, within the 1 MiB
+Host state limit. For changes to poses, topology or custom mappings use
+the standalone editor. Duplicate Hybrid identities and ambiguous
+transformation IDs require correcting the input before editing.
+
+Save changes, then continue with the returned draft including its editor
+receipt. Resume by session and revision. Cancel discards that session.
+Review requires a ready local worker even for plan publication. Changes
+to the inputs or an unsaved revision invalidate the receipt. Compare
+`settings.portable_network.bundle_sha256` with the committed
+`network_bundle` SHA-256. Both workflows publish a plan only. No sampling
+or free-energy estimates are produced by this operation.

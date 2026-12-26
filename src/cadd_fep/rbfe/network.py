@@ -474,7 +474,7 @@ class RbfeNetworkPlanner:
                     continue
                 visited.add(current)
                 component_ids.append(current)
-                stack.extend(neighbor for neighbor in graph[current] if neighbor not in visited)
+                stack.extend(sorted(graph[current] - visited, reverse=True))
             components.append([records_by_id[item] for item in component_ids])
         return components
 
@@ -660,7 +660,7 @@ class RbfeNetworkPlanner:
                     continue
                 visited.add(current)
                 cluster.append(current)
-                stack.extend(neighbor for neighbor in graph[current] if neighbor not in visited)
+                stack.extend(sorted(graph[current] - visited, reverse=True))
             clusters.append([records_by_id[item] for item in cluster])
         return clusters
 

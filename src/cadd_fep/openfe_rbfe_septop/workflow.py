@@ -16,6 +16,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from caddforge.config import BaseConfig
+from ..portable_network import NetworkSelection
 from caddforge.core.compression import smart_open
 from caddforge.core.execution import (
     CallableChildJobSpec,
@@ -79,6 +80,7 @@ class SeptopComplexInput(BaseModel):
 class OpenfeRbfeSeptopConfig(BaseConfig):
     """Validated configuration for SepTop RBFE campaigns."""
 
+    portable_network: NetworkSelection | None = None
     operation_mode: Literal["plan", "extend", "prepare", "run", "refresh_bundle"] = "run"
 
     ligand_sdf: Path | None = Field(
@@ -333,7 +335,7 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
             tool_name=self.tool_name,
             status=JobStatus.COMPLETED,
             metrics={
-                "planned_edges": len(campaign["edge_manifest"]),
+                "planned_edges": job.metadata.get("planned_edges", len(campaign["edge_manifest"])),
                 "submitted_edges": len(child_jobs),
                 "reused_edges": len(reused_edges),
             },
@@ -403,7 +405,7 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
             failure_count = sum(1 for item in edge_results if item["returncode"] != 0)
             status = JobStatus.FAILED if failure_count else JobStatus.COMPLETED
             metrics = {
-                "planned_edges": len(campaign["edge_manifest"]),
+                "planned_edges": job.metadata.get("planned_edges", len(campaign["edge_manifest"])),
                 "reused_edges": len(reused_edge_manifest),
                 "executed_edges": len(edge_results),
                 "failed_edges": failure_count,
@@ -466,6 +468,9 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
         )
 
     def _prepare_campaign(self, job: Job, run_dir: Path) -> dict[str, Any]:
+        from ..portable_network import verify_inputs
+
+        verify_inputs(self.config, job)
         summary_path = (run_dir / "results" / "ligand_network_summary.txt").resolve()
         network: RbfeNetworkModel | None = None
         network_json_path: Path | None = None
@@ -517,6 +522,13 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
                 network_mode=network_mode,
             )
 
+        if self.config.portable_network is not None:
+            from ..portable_network import choose
+            if self.config.operation_mode != "plan" or network is None:
+                raise ValueError("Expected a reviewed network plan")
+            for i, node in enumerate(network.nodes, 1):
+                node.source_key = f"ligands:{i}"
+            choose(network, self.config.portable_network.edges)
         if network is not None:
             network_dir = run_dir / self.config.network_dir_name
             network_json_path = (network_dir / "ligand_network.json").resolve()
@@ -597,9 +609,16 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
                 edge_records_dir=edge_records_dir if self.config.export_bundle_edge_records else None,
             )
 
+        if self.config.portable_network is not None:
+            from ..portable_network import verify
+            verify_inputs(self.config, job)
+            verify(self.config, bundle_path)
         if network_json_path is not None:
             job.metadata["network_json"] = str(network_json_path)
-        job.metadata["planned_edges"] = len(transformation_manifest)
+        job.metadata["planned_edges"] = (
+            len(network.edges) if self.config.operation_mode == "plan" and network is not None
+            else len(transformation_manifest)
+        )
         job.metadata["reused_edges"] = len(reused_edge_manifest)
         job.save_metadata(run_dir / "metadata.json")
         record_job(job, registry_path=self.config.registry_path)

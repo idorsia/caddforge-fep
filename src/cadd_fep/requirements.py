@@ -44,21 +44,30 @@ def register(tool: type) -> None:
         distribution("scipy", ">=1.15"),
         distribution("lomap2", "~=3.3.0"),
         distribution("kartograf"),
-        Requirement(
-            kind="executable",
-            name="caddforge-fep-check",
-            arguments=(tool.name,),
-            timeout_seconds=60,
-            versions="~=2.0.0",
-            version_pattern=r"kartograf ([0-9.]+)",
-            remedy="Activate the matching FEP environment with OpenFE protocol APIs and Kartograf 2.0.x",
-        ),
+    )
+    mapper = Requirement(
+        kind="executable",
+        name="caddforge-fep-check",
+        arguments=("mapper",),
+        timeout_seconds=60,
+        versions="~=2.0.0",
+        version_pattern=r"kartograf ([0-9.]+)",
+        remedy="Activate the matching FEP environment with OpenFE protocol APIs and Kartograf 2.0.x",
     )
     hybrid = tool.name == "rbfe"
-    planning = base + (engine if hybrid else ())
+    planning = base + (engine + (mapper,) if hybrid else ())
     worker = (
         base
         + engine
+        + (
+            mapper.model_copy(
+                update={
+                    "arguments": (tool.name, "forcefield"),
+                    "remedy": mapper.remedy
+                    + " and openff-forcefields providing openff-2.2.1.offxml",
+                }
+            ),
+        )
         + (
             distribution("pymbar", ">=4"),
             *(
@@ -73,13 +82,6 @@ def register(tool: type) -> None:
             distribution("netCDF4"),
             Requirement(
                 kind="executable",
-                name="caddforge-fep-check",
-                arguments=("forcefield",),
-                timeout_seconds=60,
-                remedy="Install openff-forcefields providing openff-2.2.1.offxml in the worker environment",
-            ),
-            Requirement(
-                kind="executable",
                 name="openfe",
                 versions="==" + REQUIRED_OPENFE_VERSION,
                 version_pattern=r"openfe, version ([0-9.]+)",
@@ -91,3 +93,8 @@ def register(tool: type) -> None:
     tool.host_spec = HostSpec(
         requirements=Requirements(planning=planning, local=worker, allocated=worker)
     )
+
+    if tool.name in ("rbfe", "openfe-rbfe-septop"):
+        from .portable_network import configure
+
+        configure(tool)

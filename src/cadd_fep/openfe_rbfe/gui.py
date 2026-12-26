@@ -600,6 +600,8 @@ def config_preparer(data: dict, **kwargs) -> dict:
         raise ValueError(
             "In Network, generate a validation map, apply a topology, and save the network before submitting."
         )
+    if data.get("operation_mode") == "plan" and data.get("ligand_sdfs") and not data.get("network_bundle"):
+        return data
     # Old interactive comparison drafts can still carry planning flags.
     data["operation_mode"] = "run"
     data["compare_topologies"] = False
@@ -719,6 +721,7 @@ def tool_spec() -> GuiToolSpec:
                     "minimum_mapping_score",
                     "manual_pairs",
                     "selected_ligands",
+                    "portable_network",
                 ),
             ),
         ),

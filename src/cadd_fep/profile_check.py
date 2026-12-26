@@ -34,16 +34,26 @@ def mapper_version() -> str:
 
 def main() -> int:
     """Validate imports and protocol defaults without scheduling a calculation."""
-    from openfe import KartografAtomMapper
     from .openfe_rbfe.planner import REQUIRED_OPENFE_VERSION, installed_openfe_version
 
-    if len(sys.argv) != 2 or installed_openfe_version() != REQUIRED_OPENFE_VERSION:
+    if (
+        sys.argv[2:] not in ([], ["forcefield"])
+        or len(sys.argv) < 2
+        or installed_openfe_version() != REQUIRED_OPENFE_VERSION
+    ):
         return 1
-    if sys.argv[1] == "forcefield":
+    if sys.argv[1:] == ["mapper"]:
+        print(f"kartograf {mapper_version()}")
+        return 0
+
+    from openfe import KartografAtomMapper
+
+    if "forcefield" in sys.argv[1:]:
         from openff.toolkit import ForceField
 
         ForceField("openff-2.2.1.offxml")
-        return 0
+        if sys.argv[1] == "forcefield":
+            return 0
     if sys.argv[1] == "rbfe":
         from openfe.protocols.openmm_rfe import (
             RelativeHybridTopologyProtocol as Protocol,
