@@ -103,6 +103,15 @@ def test_aggregation_preserves_direction_and_requires_both_legs(tmp_path, networ
     assert not complete
     with files["edges"].open() as handle:
         assert next(csv.DictReader(handle))["ddg"] == ""
+    with files["repeats"].open() as handle:
+        missing = [r for r in csv.DictReader(handle) if r["status"]=="missing"]
+        assert {(r["leg"],r["repeat"]) for r in missing}=={("complex","2"),("solvent","2")}
+    records[f"{edge}-complex-1"]["mbar_error"] = None
+    files,_=aggregate(network,1,records,tmp_path)
+    with files["repeats"].open() as handle:
+        first=next(csv.DictReader(handle))
+        assert first["status"]=="missing uncertainty"
+        assert first["mbar_bootstrap_error"]==""
 
 
 @pytest.mark.parametrize("recover", [False, True])

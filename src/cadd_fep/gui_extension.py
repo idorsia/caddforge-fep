@@ -20,6 +20,7 @@ from caddforge.core.result import Result
 from caddforge.core.runtime_helpers import normalize_registry_path
 from caddforge.gui import (
     GuiEditorSpec,
+    GuiSettingsSpec,
     GuiFieldGroup,
     GuiNavItem,
     GuiRemoteModule,
@@ -42,6 +43,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 
+from .openfe_rbfe_septop import settings_gui as septop_settings
 from .openfe_rbfe.gui import router as hybrid_router, tool_spec as hybrid_tool_spec
 from .openfe_abfe.defaults import DEFAULT_PROTOCOL_REPEATS, configure_protocol_settings
 from .openfe_abfe.gui import tool_spec as abfe_tool_spec
@@ -1917,6 +1919,8 @@ def _prepare_workbench_network(config: OpenfeRbfeSeptopConfig, job: Job) -> None
         config.edge_records_path = destination.resolve()
 
 
+
+
 class FepGuiExtension:
     """GUI extension manifest for the FEP plugin."""
 
@@ -1928,6 +1932,8 @@ class FepGuiExtension:
                     groups=(GuiFieldGroup("Protocol", ("operation_mode", "protocol_repeats", "run_quickrun", "partial_charge_method", "settings_overrides")),),
                     editors=(GuiEditorSpec("network", "Network", "workbench_network.js", config_fields=("existing_network_path", "portable_network")),),
                     results=(GuiResultView("network"), GuiResultView("metrics")),
+                    settings=(GuiSettingsSpec("settings_overrides", "SepTop simulation settings", septop_settings.describe, ("protocol_repeats",)),),
+                    config_preparer=septop_settings.validate, review_adapter=septop_settings.review,
                     job_preparer=_prepare_workbench_network, analysis_adapter=rbfe_workbench_analysis),
     )
     plugin_id = "fep"

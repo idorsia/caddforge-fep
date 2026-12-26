@@ -16,6 +16,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from caddforge.config import BaseConfig
+from ..host_settings import HOST_SCHEMA
 from ..portable_network import NetworkSelection
 from caddforge.core.compression import smart_open
 from caddforge.core.execution import (
@@ -154,6 +155,7 @@ class OpenfeRbfeSeptopConfig(BaseConfig):
         description="Optional override for SepTop protocol repeats.",
     )
     settings_overrides: dict[str, Any] = Field(
+        json_schema_extra=HOST_SCHEMA,
         default_factory=dict,
         description="Dot-path overrides applied to SepTopProtocol settings.",
     )
@@ -421,6 +423,21 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
                     "reused_edges": [item["edge_id"] for item in reused_edge_manifest],
                 },
             )
+            if self.config.operation_mode == "plan" and self.config.portable_network:
+                result.extra["retained_sha256"] = {
+                    "network_bundle": self.config.portable_network.bundle_sha256
+                }
+            if (
+                "host_review" in job.metadata
+                and self.config.operation_mode == "run"
+                and self.config.run_quickrun
+                and campaign.get("network")
+            ):
+                from ..host_results import publish_septop
+
+                publish_septop(
+                    result, results_dir, campaign["network"], edge_results, self.config
+                )
             result.save(results_dir / "result_record.json")
             return result
         except Exception as exc:
@@ -522,9 +539,13 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
                 network_mode=network_mode,
             )
 
-        if self.config.portable_network is not None:
+        if (
+            self.config.portable_network is not None
+            and self.config.operation_mode == "plan"
+        ):
             from ..portable_network import choose
-            if self.config.operation_mode != "plan" or network is None:
+
+            if network is None:
                 raise ValueError("Expected a reviewed network plan")
             for i, node in enumerate(network.nodes, 1):
                 node.source_key = f"ligands:{i}"
@@ -550,10 +571,17 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
         transformation_dir.mkdir(parents=True, exist_ok=True)
         edge_records_dir = (run_dir / "results" / "edge_records").resolve()
         edge_records_dir.mkdir(parents=True, exist_ok=True)
-        if refresh_source_edge_records_dir is not None and refresh_source_edge_records_dir.exists():
-            self._sync_tree_without_metadata(refresh_source_edge_records_dir, edge_records_dir)
+        if (
+            refresh_source_edge_records_dir is not None
+            and refresh_source_edge_records_dir.exists()
+        ):
+            self._sync_tree_without_metadata(
+                refresh_source_edge_records_dir, edge_records_dir
+            )
 
         if self.config.operation_mode in {"prepare", "run"}:
+            from .settings_gui import check_worker
+            check_worker(job)
             if self.config.existing_transformations_manifest_path is not None:
                 transformation_manifest = self._load_existing_transformations_manifest(
                     self.config.existing_transformations_manifest_path.resolve(),
@@ -606,11 +634,17 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
             save_network_bundle(
                 network,
                 bundle_path=bundle_path,
-                edge_records_dir=edge_records_dir if self.config.export_bundle_edge_records else None,
+                edge_records_dir=edge_records_dir
+                if self.config.export_bundle_edge_records
+                else None,
             )
 
-        if self.config.portable_network is not None:
+        if (
+            self.config.portable_network is not None
+            and self.config.operation_mode == "plan"
+        ):
             from ..portable_network import verify
+
             verify_inputs(self.config, job)
             verify(self.config, bundle_path)
         if network_json_path is not None:
@@ -1205,13 +1239,15 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
             from openfe.protocols.openmm_utils.omm_settings import (
                 OpenFFPartialChargeSettings,
             )
-            from openff.units import unit
             from rdkit import Chem
         except ModuleNotFoundError as exc:
             raise RuntimeError(
                 "OpenFE SepTop dependencies are missing. Install openfe/openff/rdkit."
             ) from exc
 
+        from .settings_gui import native_settings
+
+        protocol_settings = native_settings(self.config.model_dump())
         ligands_by_id: dict[str, Any] = {}
         node_models = {node.ligand_id: node for node in network.nodes}
         charge_settings = OpenFFPartialChargeSettings(
@@ -1244,10 +1280,6 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
             for ligand_id, component in zip(component_ids, charged, strict=False)
         }
 
-        protocol_settings = SepTopProtocol.default_settings()
-        if self.config.protocol_repeats is not None:
-            protocol_settings.protocol_repeats = self.config.protocol_repeats
-        self._apply_settings_overrides(protocol_settings, unit)
         protocol = SepTopProtocol(protocol_settings)
 
         solvent = openfe.SolventComponent()
@@ -1447,32 +1479,6 @@ class OpenfeRbfeSeptopWorkflow(Workflow):
                 ", ".join(ligands),
             )
         logger.info("Wrote ligand network summary to %s", summary_path)
-
-    @staticmethod
-    def _coerce_setting_value(value, unit_module):
-        if isinstance(value, str):
-            parts = value.split()
-            if len(parts) == 2:
-                number, unit_name = parts
-                try:
-                    unit_obj = getattr(unit_module, unit_name)
-                    return float(number) * unit_obj
-                except (AttributeError, ValueError):
-                    return value
-        return value
-
-    def _apply_settings_overrides(self, settings, unit_module) -> None:
-        for path, value in self.config.settings_overrides.items():
-            target = settings
-            segments = path.split(".")
-            for segment in segments[:-1]:
-                if not hasattr(target, segment):
-                    raise ValueError(f"Unknown settings path segment '{segment}' in '{path}'.")
-                target = getattr(target, segment)
-            final_attr = segments[-1]
-            if not hasattr(target, final_attr):
-                raise ValueError(f"Unknown settings attribute '{final_attr}' in '{path}'.")
-            setattr(target, final_attr, self._coerce_setting_value(value, unit_module))
 
     def _run_edges_locally(
         self,

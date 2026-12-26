@@ -68,7 +68,10 @@ def test_native_quantities_units_repeat_ids_matrices_and_structures(tmp_path):
     entries = list(csv.DictReader(index.open()))
     assert entries[0]["view_id"] == "overview"
     summary = json.loads((index.parent / entries[0]["manifest"]).read_text())
-    assert summary["metrics"]["Binding free energy"] == "-7 kilocalorie_per_mole"
+    assert "Binding free energy" not in summary["metrics"]
+    portable = list(csv.DictReader((index.parent / "free_energy.csv").open()))
+    assert portable[0]["repeat_id"] == "765" and float(portable[0]["mbar_error"]) == 0.2
+    assert portable[-1]["status"] == "incomplete" and not portable[-1]["estimate"]
     assert any("zero reported repeat spread" in w for w in summary["warnings"])
     diagnostic = next(e for e in entries if e["view_id"] == "diagnostics")
     assert diagnostic["group_id"] == "complex:765"

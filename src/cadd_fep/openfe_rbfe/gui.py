@@ -431,6 +431,9 @@ def save(network: Network, request: Request) -> dict:
 
 def retain(config: RbfeConfig, job: Job) -> None:
     if config.operation_mode == "run":
+        from ..portable_network import verify_inputs
+
+        verify_inputs(config, job)
         path = Path(job.run_directory) / "inputs/rbfe-network.zip"
         copy_verified(config.network_bundle, path)
         config.network_bundle = path

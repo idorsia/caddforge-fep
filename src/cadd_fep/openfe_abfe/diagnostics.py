@@ -53,6 +53,7 @@ def publish_views(
     input_pdb: Path,
     repeats: int,
     executed: bool,
+    source_record: int | None = None,
 ) -> Path:
     """Produce bounded manifests from native, explicitly identified result units."""
     directory = work / "results/abfe-views"
@@ -70,14 +71,30 @@ def publish_views(
             "Only one independent repeat was requested. Between-repeat reproducibility cannot be assessed; a zero reported repeat spread is not evidence of precise sampling."
         )
     payload = _read(raw_result) if raw_result and raw_result.is_file() else {}
-    if executed and result.status.value == "COMPLETED":
+    if executed:
+        from ..host_results import records as leg_rows, write
+
+        rows_out = leg_rows(
+            payload,
+            source_record=source_record,
+            repeats=repeats,
+            success=result.status.value == "COMPLETED",
+        )
+        write(directory / "free_energy.csv", rows_out)
+    if executed and rows_out[-1]["status"] == "complete":
         for name, label in [
             ("estimate", "Binding free energy"),
             ("uncertainty", "OpenFE reported repeat spread"),
         ]:
+            if name == "uncertainty" and repeats == 1:
+                continue
             q = _quantity(payload.get(name))
             if q:
                 metrics[label] = f"{q[0]:.10g} {q[1]}".strip()
+    elif executed and result.status.value == "COMPLETED":
+        warnings.append(
+            "Incomplete recorded leg or uncertainty data. Overall estimate withheld."
+        )
     elif executed:
         warnings.append(
             "Execution did not complete successfully. Available leg diagnostics are partial; no complete ABFE result is implied."

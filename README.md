@@ -643,5 +643,47 @@ receipt. Resume by session and revision. Cancel discards that session.
 Review requires a ready local worker even for plan publication. Changes
 to the inputs or an unsaved revision invalidate the receipt. Compare
 `settings.portable_network.bundle_sha256` with the committed
-`network_bundle` SHA-256. Both workflows publish a plan only. No sampling
+`network_bundle` SHA-256. Both plan operations publish a plan only. No sampling
 or free-energy estimates are produced by this operation.
+
+### Protocol settings and retained sampling (unreleased)
+
+With the coordinated GUI and Core sources, inspect the Workbench settings
+provider and its reviewed `engine_version`, `source`, fields and schedules.
+Intersect native fields with the portable constraints in the configuration
+schema at `settings_overrides.x-caddforge-host-overrides`. The standalone
+interface also accepts settings such as custom file paths which the Host
+cannot bind. Use explicit time and temperature units, for example
+`"0.5 nanosecond"` and `"298 kelvin"`. Native validation is authoritative.
+Supply each coupled schedule with its leg's replica count. ABFE uses three
+columns. SepTop uses separate A and B columns for electrostatics, van der
+Waals and restraints. Independent protocol repeats remain separate.
+Without OpenFE, SepTop describes only its reference repeat count. Activate
+the reviewed OpenFE environment before execution.
+
+- For `fep/openfe-abfe`, bind one prepared PDB to `receptor` and one
+  positioned ligand SDF record to `ligand`. Select `run_quickrun: false`
+  for preparation only. Check the reviewed operation and platform before
+  submission. The standalone default enables execution.
+- For Hybrid and SepTop, start a **new** draft with `operation_mode: run`.
+  Use only the `network` input, bound to the retained asset from a successful
+  plan of the same tool, as declared by `spec.retained_inputs`. Keep the
+  original workspace. Uploading a ZIP does not establish producer identity.
+  Check the SHA-256, review all fixed transformations, save the confirmation
+  and review the returned draft. Submit only to start sampling. To change
+  transformations, create and publish a new plan first.
+
+Read table roles and units from the descriptor. Hybrid `edges` includes
+source and target IDs, complex minus solvent estimates, sample standard
+deviations and their root sum of squares. `repeats` records MBAR bootstrap
+uncertainty and marks missing repeats. ABFE and Host SepTop `free_energy`
+records leg-specific MBAR errors, native repeat IDs, standard-state
+corrections and the recorded overall estimate and repeat spread. Empty
+values mean unavailable. A single repeat cannot establish repeat spread.
+Incomplete leg evidence or missing required correction and uncertainty
+data withhold the overall estimate. A complete record does not establish
+convergence. Inspect quality warnings and native diagnostics before use.
+
+Local conformance exercises review and plan publication on installed
+OpenFE, with measurement fixtures for analysis. Physical sampling, GPU
+availability and allocated execution require separate qualification.

@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 from caddforge.core.filesystem import file_sha256
+from .host_settings import validate_host_settings, validate_overrides
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -18,10 +19,24 @@ class NetworkSelection(BaseModel):
     bundle_sha256: str = Field(pattern="^[0-9a-f]{64}$")
 
 
+def inspect_abfe(name: str, path: Path, index: int, settings: dict[str, Any]) -> Any:
+    """Bind a single ligand and receptor with the native zero-based default."""
+    return inspect_input(name, path, index, {**settings, "operation_mode": "plan"})
+
+
 def inspect_input(name: str, path: Path, index: int, settings: dict[str, Any]) -> Any:
     """Accept one prepared receptor and one ordered collection of positioned ligands."""
     from caddforge.host import Item
 
+    # Older providers lack field-level callbacks. Still enforce the same policy.
+    from caddforge_gui import host
+
+    if not getattr(host, "HOST_SETTINGS_VALIDATION", False):
+        validate_overrides(settings)
+    if name == "network":
+        if settings.get("operation_mode") != "run" or path.suffix != ".zip":
+            raise ValueError("Select run and a previously published plan")
+        return Item(format="zip", records=("network",))
     if settings.get("operation_mode") != "plan":
         raise ValueError("Select operation_mode plan for portable network editing")
     if name == "receptor":
@@ -54,6 +69,17 @@ def plan(config: Any) -> Any:
     """Use the standalone planner, keeping filesystem locations out of saved provenance."""
     from .openfe_rbfe.settings import RbfeConfig
 
+    if config.operation_mode == "run":
+        if isinstance(config, RbfeConfig):
+            from .openfe_rbfe.network import load_bundle
+
+            return load_bundle(config.network_bundle)
+        from .rbfe import extract_network_bundle
+
+        with TemporaryDirectory() as folder:
+            return extract_network_bundle(
+                config.existing_network_bundle_path, extract_dir=Path(folder)
+            ).network
     if isinstance(config, RbfeConfig):
         from .openfe_rbfe.workflow import plan_network
 
@@ -104,10 +130,13 @@ def validate_edges(network: Any) -> None:
 def projection(config: Any, network: Any) -> dict[str, Any]:
     validate_edges(network)
     selection = config.portable_network
+    frozen = config.operation_mode == "run"
     return {
+        "frozen": frozen,
+        "network": file_sha256(retained_path(config)) if frozen else None,
         "protocol": "Hybrid" if hasattr(network, "minimum_score") else "SepTop",
-        "receptor": file_sha256(config.protein_pdb),
-        "ligands": file_sha256(config.ligand_sdfs[0]),
+        "receptor": None if frozen else file_sha256(config.protein_pdb),
+        "ligands": None if frozen else file_sha256(config.ligand_sdfs[0]),
         "nodes": [
             {
                 "id": node.ligand_id,
@@ -134,11 +163,11 @@ def projection(config: Any, network: Any) -> dict[str, Any]:
             for edge in network.edges
         ],
         "selected": selection.edges
-        if selection
+        if selection and not frozen
         else [
             e.edge_id
             for e in network.edges
-            if getattr(e, "score", 1) >= getattr(network, "minimum_score", 0)
+            if frozen or getattr(e, "score", 1) >= getattr(network, "minimum_score", 0)
         ],
     }
 
@@ -184,6 +213,16 @@ def patch(config: Any, edited: dict[str, Any]) -> dict[str, Any]:
     expected.pop("selected")
     if fingerprint(edited) != fingerprint(expected) or not isinstance(selected, list):
         raise ValueError("Network changed during editing")
+    if config.operation_mode == "run":
+        if selected != [e.edge_id for e in network.edges]:
+            raise ValueError(
+                "Retained transformations cannot be edited during sampling"
+            )
+        return {
+            "portable_network": NetworkSelection(
+                edges=selected, bundle_sha256=file_sha256(retained_path(config))
+            ).model_dump()
+        }
     try:
         choose(network, selected)
     except ValueError as error:
@@ -216,9 +255,24 @@ def patch(config: Any, edited: dict[str, Any]) -> dict[str, Any]:
     return {"portable_network": selection.model_dump(mode="json")}
 
 
+def retained_path(config: Any) -> Path:
+    return (
+        getattr(config, "network_bundle", None) or config.existing_network_bundle_path
+    )
+
+
 def verify_inputs(config: Any, job: Any) -> None:
     """Reject changed inputs on the worker, including changes lost in normalization."""
     if "host_review" not in job.metadata:
+        return
+    if config.operation_mode == "run":
+        digest = file_sha256(retained_path(config))
+        if (
+            not config.portable_network
+            or config.portable_network.bundle_sha256 != digest
+            or job.metadata.get("host_input_sha256") != {"network": [digest]}
+        ):
+            raise ValueError("Retained plan differs from reviewed plan")
         return
     if (
         config.operation_mode != "plan"
@@ -248,7 +302,38 @@ def configure(tool: type) -> None:
         OutputSemantics,
     )
 
+    from caddforge.host import RetainedSource
+    from .host_results import outputs
+
+    tool.validate_host_settings = staticmethod(validate_host_settings)
     spec = tool.host_spec
+    hybrid = tool.name == "rbfe"
+    if tool.name == "openfe-abfe":
+        tool.inspect_host_input = staticmethod(inspect_abfe)
+        tool.host_input_ports = (
+            InputPort(
+                "receptor",
+                "file",
+                "protein_pdb",
+                semantics=InputSemantics("prepared receptor", ("pdb",)),
+            ),
+            InputPort(
+                "ligand",
+                "file",
+                "ligand_sdf",
+                semantics=InputSemantics("one positioned ligand", ("sdf",)),
+            ),
+        )
+        tool.host_output_ports = outputs()
+        tool.host_spec = spec.model_copy(
+            update=dict(
+                editable=("settings_overrides", "run_quickrun", "protocol_repeats"),
+                setup=Capabilities(required=("workbench.v1",)),
+                execution=Capabilities(),
+                results=Capabilities(),
+            )
+        )
+        return
     tool.host_editor_module = "portable-network.js"
     tool.host_editor_fields = ("portable_network",)
     tool.host_editor_state = staticmethod(state)
@@ -256,7 +341,14 @@ def configure(tool: type) -> None:
     tool.inspect_host_input = staticmethod(inspect_input)
     tool.host_spec = spec.model_copy(
         update={
-            "editable": ("operation_mode", "portable_network"),
+            "editable": ("operation_mode", "portable_network", "settings_overrides"),
+            "retained_inputs": {
+                "network": (
+                    RetainedSource(
+                        tool="fep/" + tool.name, result_path_key="network_bundle"
+                    ),
+                )
+            },
             "setup": Capabilities(required=("editor.v1",)),
             "execution": Capabilities(),
             "results": Capabilities(),
@@ -267,11 +359,13 @@ def configure(tool: type) -> None:
             "receptor",
             "file",
             "protein_pdb",
+            required=False,
             semantics=InputSemantics(
                 "prepared receptor",
                 ("pdb",),
+                alternative_group="source",
                 constraints=(
-                    "Set operation_mode to plan. Sampling is unavailable in the network editor.",
+                    "Plan with receptor and ligands. Run only a retained network.",
                 ),
             ),
         ),
@@ -279,12 +373,27 @@ def configure(tool: type) -> None:
             "ligands",
             "file",
             "ligand_sdfs",
+            required=False,
             semantics=InputSemantics(
                 "positioned ligands",
                 ("sdf",),
                 binding="files",
                 records_per_item=Cardinality(2, None),
                 ordered=True,
+            ),
+        ),
+        InputPort(
+            "network",
+            "file",
+            "network_bundle" if hybrid else "existing_network_bundle_path",
+            required=False,
+            semantics=InputSemantics(
+                "retained plan for sampling",
+                ("zip",),
+                alternative_group="source",
+                constraints=(
+                    "Set operation_mode to run to sample every retained edge. Do not bind additional structures.",
+                ),
             ),
         ),
     )
@@ -294,7 +403,8 @@ def configure(tool: type) -> None:
             "file",
             "network_bundle",
             semantics=OutputSemantics(
-                "reviewed " + tool.name + " network", "zip", "artifact"
+                "reviewed " + tool.name + " network", "zip", "artifact", reusable=True
             ),
         ),
+        *outputs(hybrid),
     )

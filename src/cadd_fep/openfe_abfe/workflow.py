@@ -14,6 +14,7 @@ from typing import Any
 from uuid import uuid4
 
 from caddforge.config import BaseConfig
+from ..host_settings import HOST_SCHEMA
 from caddforge.core.execution import default_run_directory
 from caddforge.core.job import Job, JobStatus
 from caddforge.core.job_registry import record_job, update_status
@@ -90,6 +91,7 @@ class OpenfeAbfeConfig(BaseConfig):
         description="Number of independent protocol repeats; None keeps the OpenFE default.",
     )
     settings_overrides: dict[str, Any] = Field(
+        json_schema_extra=HOST_SCHEMA,
         default_factory=default_settings_overrides,
         description=(
             "ABFE defaults merged with explicit dot-path overrides, "
@@ -253,7 +255,12 @@ class OpenfeAbfeWorkflow(Workflow):
         from rdkit import Chem
 
         supplier = Chem.SDMolSupplier(str(self.config.ligand_sdf), removeHs=False)
-        ligands = [mol for mol in supplier if mol is not None]
+        ligands = []
+        self._source_records = []
+        for index, mol in enumerate(supplier, 1):
+            if mol is not None:
+                ligands.append(mol)
+                self._source_records.append(index)
         if not ligands:
             raise ValueError(f"No ligands found in {self.config.ligand_sdf}")
         if self.config.ligand_index >= len(ligands):
@@ -362,6 +369,14 @@ class OpenfeAbfeWorkflow(Workflow):
         try:
             from importlib.metadata import version
 
+            if "host_review" in job.metadata:
+                from caddforge.core.filesystem import file_sha256
+
+                if job.metadata.get("host_input_sha256") != {
+                    "receptor": [file_sha256(self.config.protein_pdb)],
+                    "ligand": [file_sha256(self.config.ligand_sdf)],
+                }:
+                    raise ValueError("ABFE input changed after review")
             expected = job.metadata.get("settings_versions", {}).get(
                 "settings_overrides"
             )
@@ -437,6 +452,8 @@ class OpenfeAbfeWorkflow(Workflow):
 
             ligand_mols = self._load_ligands()
             ligand_mol = ligand_mols[self.config.ligand_index]
+            if hasattr(self, "_source_records"):
+                source_record = self._source_records[self.config.ligand_index]
             self._ensure_neutral(ligand_mol)
 
             ligands = [openfe.SmallMoleculeComponent.from_rdkit(ligand_mol)]
@@ -699,6 +716,7 @@ class OpenfeAbfeWorkflow(Workflow):
                         work_run_dir,
                         result_obj,
                         raw_result=raw,
+                        source_record=locals().get("source_record"),
                         input_pdb=locals().get("protein_path", self.config.protein_pdb),
                         repeats=int(
                             getattr(
@@ -712,6 +730,8 @@ class OpenfeAbfeWorkflow(Workflow):
                     result_obj.paths["gui_analysis_manifest"] = (
                         run_dir / index.relative_to(work_run_dir)
                     )
+                    if self.config.run_quickrun:
+                        result_obj.paths["free_energy"] = results_dir/"abfe-views/free_energy.csv"
                     snapshot = work_results_dir / "effective-settings.json"
                     if snapshot.is_file():
                         result_obj.paths["effective_settings"] = (

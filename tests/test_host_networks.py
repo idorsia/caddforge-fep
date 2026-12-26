@@ -13,7 +13,7 @@ pytest.importorskip("caddforge.host.conformance")
 from caddforge.host.conformance import Client, check_descriptor
 
 
-def assets(client, tmp_path):
+def assets(client, tmp_path, *, single=False):
     from rdkit import Chem
     from rdkit.Chem import AllChem
 
@@ -35,6 +35,8 @@ def assets(client, tmp_path):
     sdf = tmp_path / "poses.sdf"
     with Chem.SDWriter(str(sdf)) as writer:
         for i, smiles in enumerate(("Cc1ccccc1", "Cc1ccc(C)cc1"), 1):
+            if single and i == 2:
+                break
             mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
             assert AllChem.EmbedMolecule(mol, randomSeed=41) == 0
             if i == 2:
@@ -73,6 +75,12 @@ def test_round_trip(tmp_path, name):
     def start():
         return client.call("editor", action="start", draft=draft, version=1)
 
+    rejected = dict(
+        draft,
+        inputs={"network": draft["inputs"]["ligands"]},
+        settings={"operation_mode": "run"},
+    )
+    assert client.request("validate", **rejected)["error"] == "retained_result_required"
     a, b = start(), start()
     assert a["session"] != b["session"]
     assert str(tmp_path) not in json.dumps(a)
@@ -132,6 +140,36 @@ def test_round_trip(tmp_path, name):
         if row["kind"] == "artifact" and row["name"] == "network_bundle"
     )
     assert archive["sha256"] == selection["bundle_sha256"]
+    assert archive["producer"]["job"] == job
+    run = dict(
+        draft,
+        inputs={"network": [archive["handle"]]},
+        settings={
+            "operation_mode": "run",
+            "settings_overrides": {"protocol_repeats": 2},
+        },
+    )
+    retained = client.call("editor", action="start", draft=run, version=1)
+    assert (
+        retained["state"]["frozen"]
+        and retained["state"]["network"] == archive["sha256"]
+    )
+    confirmed = client.call(
+        "editor", action="save", session=retained["session"], version=1, revision=0
+    )
+    snapshot = client.call("review", **confirmed["draft"])["snapshot"]
+    assert (
+        snapshot["settings"]["portable_network"]["bundle_sha256"] == archive["sha256"]
+    )
+    settings = snapshot["workbench"]["settings"]["settings_overrides"]
+    assert settings["engine_version"] == "1.13.0" and settings["source"] == "installed"
+    assert (
+        next(f["value"] for f in settings["fields"] if f["path"] == "protocol_repeats")
+        == 2
+    )
+    assert snapshot["workbench"]["review"]["rows"]
+    if name != "rbfe":
+        assert [len(row["fields"]) for row in settings["schedules"]] == [6, 6]
     client.call("editor", action="update", revision=4, state=a["state"], **common)
     assert client.request("review", **saved["draft"])["error"] == "stale_editor"
 
@@ -200,3 +238,43 @@ def test_ambiguous_septop_transformations_rejected():
     ]:
         with pytest.raises(ValueError, match="uniquely"):
             callback(*args)
+
+
+def test_absolute_settings(tmp_path):
+    client = Client(
+        sys.executable, dict(os.environ, CADDFORGE_HOST_ROOT=str(tmp_path / "host"))
+    )
+    tool = check_descriptor(client, "fep/openfe-abfe")
+    inputs = assets(client, tmp_path, single=True)
+    inputs["ligand"] = inputs.pop("ligands")
+    draft = dict(
+        tool=tool["id"],
+        descriptor=tool["descriptor_fingerprint"],
+        inputs=inputs,
+        settings={"run_quickrun": False},
+    )
+    assert client.call("validate", **draft)["valid"]
+    invalid = dict(
+        draft,
+        settings={
+            "settings_overrides": {"thermo_settings.temperature": "2 nanosecond"}
+        },
+    )
+    issue = client.request("validate", **invalid)
+    assert issue["fields"][0]["loc"] == [
+        "settings_overrides",
+        "thermo_settings.temperature",
+    ]
+    if client.call("readiness", tool=tool["id"], target="local")["status"] == "ready":
+        review = client.call("review", **draft)["snapshot"]["workbench"]
+        settings = review["settings"]["settings_overrides"]
+        assert (
+            settings["engine_version"] == "1.13.0" and settings["source"] == "installed"
+        )
+        assert len(settings["schedules"]) == 2
+        for key, value in [
+            ("complex_lambda_settings.lambda_vdw", [0, 1]),
+            ("thermo_settings.temperature", "2 nanosecond"),
+        ]:
+            draft["settings"]["settings_overrides"] = {key: value}
+            assert "error" in client.request("validate", **draft)
