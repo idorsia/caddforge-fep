@@ -107,6 +107,9 @@ class _DummyAbsoluteBindingProtocol:
 
 
 def _install_openfe_stubs(monkeypatch) -> None:
+    # The stub engine has no console launcher. Do not probe a different live
+    # installation on PATH through the mocked quickrun subprocess.
+    monkeypatch.setattr("cadd_fep.openfe_abfe.progress._worker_executable",lambda *args: None)
     installed_version = metadata.version
 
     def stubbed_version(distribution_name: str) -> str:

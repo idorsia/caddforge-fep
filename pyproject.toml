@@ -20,6 +20,9 @@ authors = [
 ]
 license = { text = "MIT" }
 
+[project.scripts]
+caddforge-fep-check = "cadd_fep.profile_check:main"
+
 [project.entry-points."caddforge.tools"]
 fep-rbfe = "cadd_fep.openfe_rbfe.tool:RbfeTool"
 fep-openfe-abfe = "cadd_fep.tool:OpenfeAbfeTool"
