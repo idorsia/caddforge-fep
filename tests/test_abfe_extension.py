@@ -102,3 +102,41 @@ def test_launched_pack(tmp_path):
     job.metadata["slurm_env_pack"] = {"path": str(pack), "sha256": "different"}
     with pytest.raises(ValueError, match="launch pack"):
         check_launch(job, pack, {"pack_sha256": "abc"})
+
+
+def test_default_destination_under_parent_workdir(tmp_path, monkeypatch):
+    from caddforge.core.job import Job, JobStatus
+    from caddforge.core.result import Result
+    from cadd_fep.abfe_extension import lineage, workflow
+
+    root = tmp_path / "parent"
+    external = tmp_path / "external"
+    parent = Job(
+        "test",
+        "openfe-abfe",
+        status=JobStatus.COMPLETED,
+        run_directory=root,
+        metadata={"section": "fep", "attempt_id": "abc"},
+    )
+    Result(
+        parent.id,
+        parent.tool_name,
+        parent.status,
+        paths={"quickrun_workdir": external},
+        extra={"execution_attempt": "abc"},
+    ).save(root / "results/result_record.json")
+    (root / "execution_attempt.json").write_text(
+        '{"job_id":"test","attempt_id":"abc","phase":"terminal","status":"COMPLETED"}'
+    )
+    monkeypatch.setattr(lineage, "get_job", lambda *a, **k: parent)
+    monkeypatch.setattr(workflow, "default_run_directory", lambda *a: external / "new")
+    cfg = ExtensionConfig.model_validate(
+        {
+            **ExtensionConfig.example_dict(),
+            "run_directory": None,
+            "parent_job_id": "test",
+        }
+    )
+    with pytest.raises(ValueError, match="quickrun"):
+        workflow.ExtensionWorkflow(cfg).prepare_job()
+    assert not external.exists()

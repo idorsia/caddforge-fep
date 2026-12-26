@@ -106,15 +106,13 @@ class ExtensionWorkflow(Workflow):
 
     def prepare_job(self) -> Job:
         cfg = self.config
-        selection = discover(cfg)
+        key = uuid4().hex
+        root = (cfg.run_directory or default_run_directory(Path("runs"), key)).resolve()
+        selection = discover(cfg.model_copy(update={"run_directory": root}))
         plan = self._plan(selection, verify(selection, cfg), review=True)
         selection["state_ids"] = cfg.state_ids
         selection["additional_ps"] = cfg.duration_ps
         selection["checkpoint_iteration"] = plan["info"]["checkpoint_iteration"]
-        key = uuid4().hex
-        root = (cfg.run_directory or default_run_directory(Path("runs"), key)).resolve()
-        if root.is_relative_to(Path(selection["parent_record"]).parent.parent):
-            raise ValueError("Extension output overlaps its parent")
         root.mkdir(parents=True, exist_ok=True)
         if any(root.iterdir()):
             raise FileExistsError("Use an empty extension run directory")
