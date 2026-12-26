@@ -91,3 +91,9 @@ class OpenfeRbfeSeptopTool(ToolPlugin):
         OutputPort("transformations", ArtifactKind.FILE, "transformation_manifest"),
         OutputPort("edge_records", ArtifactKind.DIRECTORY, "edge_records", required=False),
     )
+
+
+from .requirements import register
+
+register(OpenfeAbfeTool)
+register(OpenfeRbfeSeptopTool)

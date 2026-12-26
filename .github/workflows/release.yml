@@ -64,6 +64,9 @@ jobs:
           wheels=(dist/*.whl)
           python -m pip --isolated install --index-url https://pypi.org/simple "${wheels[0]}[gui]"
           python -m pip --isolated install --index-url https://pypi.org/simple pytest packaging 'tomli; python_version < "3.11"' 'httpx'
+          if ! python -c "from caddforge.host.conformance import Client"; then
+            python -m pip --isolated install --force-reinstall --no-deps "git+https://github.com/idorsia/caddforge-core.git@04a99bb06a821a7f0c336ccdba1cc0d56c29ccdf"
+          fi
       - name: Test installed wheel outside the checkout
         env:
           MPLBACKEND: Agg

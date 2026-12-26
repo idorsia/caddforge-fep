@@ -576,3 +576,43 @@ PyPI Trusted Publisher for the `idorsia` repository, `release.yml` workflow
 and `pypi` environment before pushing release tags. Runtime CADDForge
 dependencies must already be available publicly; publish core and GUI before
 FEP/docking, and publish docking/descriptors before MD.
+
+## Host v1 environment profiles (unreleased)
+
+Query `readiness` separately for `planning`, `local` and `allocated`.
+Planning ABFE drafts and SepTop networks uses the base Python environment
+(RDKit, NetworkX and PDBFixer). The ABFE reference catalogue is labelled
+with its original version and cannot certify a worker. For Hybrid planning,
+activate OpenFE 1.13.0 on the host as well. Check the operation blockers
+independently of readiness. This API does not inspect an allocation from
+the login host.
+
+The qualified dependency profile targets Linux x86-64 with Python 3.12.
+The base wheel also runs on Python 3.10, where this OpenFE build cannot
+be installed. Other platforms and interpreter combinations are unverified.
+Install the native environment first, then the matching CADDForge wheels.
+This can be scripted with a conda-forge solver. GPU drivers and allocation
+access are site responsibilities.
+
+```bash
+micromamba create -n fep-host -c conda-forge --override-channels python=3.12 openfe=1.13.0 ambertools pip
+micromamba activate fep-host
+python -m pip install caddforge-fep
+```
+
+All three worker profiles qualify the default AM1-BCC route and require
+`antechamber` and `sqm`. Alternate charge settings do not relax these checks.
+Use the same environment for Python, the OpenFE launcher and the installed
+`caddforge-fep-check` command. The probe constructs native protocol defaults,
+checks Kartograf 2.0.x and separately loads the default OpenFF 2.2.1 force
+field. Some Conda builds report Kartograf 0.0.0 to Python. In that case the
+probe requires a unique Conda package record owning the imported module.
+The tested OpenFF force fields package exposed Python metadata under
+`openforcefields`, which pip reported as missing `openff-forcefields` even
+though the Conda package and XML loaded. Check both package managers and
+resolve discrepancies before deploying.
+
+The portable profile is narrower than standalone engine capability checks.
+Recheck the reviewed version and resource availability on the worker.
+A successful profile check does not establish GPU support, force-field
+coverage of a specific ligand, convergence or a completed free-energy run.

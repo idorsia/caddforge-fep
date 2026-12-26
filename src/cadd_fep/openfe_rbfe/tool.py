@@ -76,3 +76,8 @@ class RbfeTool(ToolPlugin):
         OutputPort("cycles", ArtifactKind.FILE, "cycles", required=False),
         OutputPort("diagnostics", ArtifactKind.FILE, "view_index", required=False),
     )
+
+
+from ..requirements import register
+
+register(RbfeTool)
