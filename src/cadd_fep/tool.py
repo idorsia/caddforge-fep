@@ -97,3 +97,20 @@ from .requirements import register
 
 register(OpenfeAbfeTool)
 register(OpenfeRbfeSeptopTool)
+
+
+from .abfe_extension.workflow import ExtensionConfig, ExtensionWorkflow
+
+
+class OpenfeAbfeExtensionTool(ToolPlugin):
+    """Additional sampling of existing states in a verified ABFE lineage."""
+
+    section = "fep"
+    name = "openfe-abfe-extend"
+    config_cls = ExtensionConfig
+    workflow_cls = ExtensionWorkflow
+    input_ports = ()
+    output_ports = tuple(OutputPort(key, ArtifactKind.FILE, key) for key in ("lineage", "reporter", "checkpoint"))
+
+
+register(OpenfeAbfeExtensionTool)

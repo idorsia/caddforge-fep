@@ -90,6 +90,8 @@ def register(tool: type) -> None:
             ),
         )
     )
+    if tool.name == "openfe-abfe-extend":
+        planning = worker = engine + (distribution("pymbar", ">=4"), distribution("netCDF4"))
     tool.host_spec = HostSpec(
         requirements=Requirements(planning=planning, local=worker, allocated=worker)
     )

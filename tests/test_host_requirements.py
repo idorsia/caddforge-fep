@@ -19,7 +19,7 @@ def test_planning_and_worker_profiles(tmp_path):
         for tool in client.call("catalog")["tools"]
         if tool["id"].startswith("fep/")
     }
-    assert set(tools) == {"fep/rbfe", "fep/openfe-abfe", "fep/openfe-rbfe-septop"}
+    assert set(tools) == {"fep/rbfe", "fep/openfe-abfe-extend", "fep/openfe-abfe", "fep/openfe-rbfe-septop"}
     for key, tool in tools.items():
         requirements = Requirements.model_validate(tool["spec"]["requirements"])
         assert requirements.local and requirements.allocated == requirements.local
@@ -33,7 +33,7 @@ def test_planning_and_worker_profiles(tmp_path):
             for check in planner["checks"]
             if check["requirement"]["name"] == "openfe"
         ]
-        assert bool(engine) == (key == "fep/rbfe")
+        assert bool(engine) == (key in {"fep/rbfe", "fep/openfe-abfe-extend"})
         if not engine:
             assert planner["status"] == "ready"
         else:

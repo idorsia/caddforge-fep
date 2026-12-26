@@ -687,6 +687,21 @@ class OpenfeAbfeWorkflow(Workflow):
                 else None,
             }
 
+            if quickrun_returncode == 0:
+                import sys
+                from ..abfe_extension.lineage import receipt
+
+                try:
+                    if observed[0] != sys.executable or reason is not None:
+                        raise ValueError("External OpenFE runtime identity cannot be verified")
+                    result_payload["extension_receipt"] = receipt(
+                        job, work_results_json_path, work_quickrun_workdir,
+                        public_quickrun_workdir, self.config.slurm_env_pack_path,
+                        engine=settings.engine_settings, repeats=settings.protocol_repeats,
+                    )
+                except Exception as exc:
+                    result_payload["extension_unavailable"] = str(exc)
+                    logger.warning("No verified ABFE extension evidence: %s", exc)
             result_obj = Result(
                 job_id=job.id,
                 tool_name=self.tool_name,
