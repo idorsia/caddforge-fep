@@ -2,7 +2,7 @@
 
 Install this plugin with `python -m pip install caddforge-fep`. It depends directly
 on `caddforge-core`; Python imports and CLI commands still use `caddforge`.
-FEP 0.11.0 requires `caddforge-core>=0.26.1`; its GUI extra requires `caddforge-gui>=0.11.0`. Hybrid RBFE requires OpenFE 1.13.0 and can prioritize a mapped close analogue of an experimental reference during affinity-guided planning.
+FEP 0.12.0 requires `caddforge-core>=0.27.0`; its GUI extra requires `caddforge-gui>=0.12.0`. Hybrid RBFE requires OpenFE 1.13.0 and can prioritize a mapped close analogue of an experimental reference during affinity-guided planning.
 For the complete public toolbox, including user-facing extras, install
 `python -m pip install caddforge`. When migrating an existing environment, uninstall
 the former `caddforge` core distribution before installing renamed core and updated plugins.
@@ -101,7 +101,7 @@ committed tasks and starts fresh attempts for stopped incomplete tasks.
 
 ## Extend selected ABFE states
 
-The unreleased `fep/openfe-abfe-extend` CLI and Python workflow adds sampling to
+The `fep/openfe-abfe-extend` CLI and Python workflow adds sampling to
 one completed replica-exchange leg and repeat in a new job. Neutral ABFE works
 locally. Use the same OpenFE 1.13.0 environment for parent and extension. Keep
 the registered parent and its full native work directory. Find the decimal
@@ -641,7 +641,7 @@ and `pypi` environment before pushing release tags. Runtime CADDForge
 dependencies must already be available publicly; publish core and GUI before
 FEP/docking, and publish docking/descriptors before MD.
 
-## Host v1 environment profiles (unreleased)
+## Host v1 environment profiles
 
 Query `readiness` separately for `planning`, `local` and `allocated`.
 Planning ABFE drafts and SepTop networks uses the base Python environment
@@ -681,7 +681,7 @@ Recheck the reviewed version and resource availability on the worker.
 A successful profile check does not establish GPU support, force-field
 coverage of a specific ligand, convergence or a completed free-energy run.
 
-### Scoped network planning (unreleased)
+### Scoped network planning
 
 With matching Core and GUI sources, discover `fep/rbfe` (Hybrid) or
 `fep/openfe-rbfe-septop` and require `editor.v1`. Bind one prepared
@@ -710,7 +710,7 @@ to the inputs or an unsaved revision invalidate the receipt. Compare
 `network_bundle` SHA-256. Both plan operations publish a plan only. No sampling
 or free-energy estimates are produced by this operation.
 
-### Protocol settings and retained sampling (unreleased)
+### Protocol settings and retained sampling
 
 With the coordinated GUI and Core sources, inspect the Workbench settings
 provider and its reviewed `engine_version`, `source`, fields and schedules.
