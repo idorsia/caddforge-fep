@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from caddforge.config import BaseConfig
+from ..host_settings import HOST_SCHEMA
 from ..portable_network import NetworkSelection
 from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
@@ -114,7 +115,9 @@ class RbfeConfig(BaseConfig):
         },
     )
     selected_ligands: list[str] = Field(default_factory=list)
-    settings_overrides: dict[str, Any] = Field(default_factory=dict)
+    settings_overrides: dict[str, Any] = Field(
+        json_schema_extra=HOST_SCHEMA, default_factory=dict
+    )
     complex_padding_nm: float | None = Field(None, gt=0)
     solvent_padding_nm: float | None = Field(None, gt=0)
     salt_molar: float = Field(0.15, ge=0)
@@ -359,6 +362,7 @@ def describe(data: dict[str, Any]) -> dict[str, Any]:
 
         walk(baseline, current)
     return {
+        "version": 1,
         "engine_name": "OpenFE",
         "engine_version": REQUIRED_OPENFE_VERSION,
         "source": source,

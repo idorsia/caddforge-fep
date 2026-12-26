@@ -200,3 +200,12 @@ def test_rbfe_edge_worker_uses_live_core_reporting_and_cli_logs(tmp_path, monkey
     main.logs(job.id, follow=False)
     logs = capsys.readouterr().out
     assert "OpenFE live output" in logs and "OpenFE diagnostic" in logs and "stage=" in logs
+
+
+def test_septop_structured_settings_are_absent_from_manual_groups() -> None:
+    from cadd_fep.gui_extension import FepGuiExtension
+
+    spec = next(tool for tool in FepGuiExtension.tools if tool.tool_id == "fep/openfe-rbfe-septop")
+    assert spec.settings[0].config_field == "settings_overrides"
+    for group in spec.groups:
+        assert {"protocol_repeats", "settings_overrides"}.isdisjoint(group.fields)

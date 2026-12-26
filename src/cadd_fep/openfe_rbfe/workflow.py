@@ -669,6 +669,9 @@ class RbfeWorkflow(Workflow):
                 "Transformations": len(network.edges),
             },
             paths={"network_bundle": path},
+            extra={"retained_sha256": {"network_bundle": file_sha256(path)}}
+            if self.config.portable_network
+            else {},
         )
 
     def submit_prepared_job(
@@ -705,6 +708,9 @@ class RbfeWorkflow(Workflow):
             return job
         root = Path(job.run_directory).resolve()
         bundle = root / "inputs" / "rbfe-network.zip"
+        from ..portable_network import verify_inputs
+
+        verify_inputs(self.config, job)
         bundle_checksum = file_sha256(self.config.network_bundle)
         if not bundle.exists():
             copy_verified(self.config.network_bundle, bundle)

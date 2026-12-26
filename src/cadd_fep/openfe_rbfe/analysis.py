@@ -222,7 +222,19 @@ def aggregate(
                 group = f"{edge.edge_id}-{leg}-{repeat}"
                 record = records.get(group)
                 if record is None:
+                    raw.append(
+                        {
+                            "edge_id": edge.edge_id,
+                            "leg": leg,
+                            "repeat": repeat,
+                            "status": "missing",
+                            "quality": "No committed measurement",
+                        }
+                    )
                     continue
+                error = record.get("mbar_error")
+                if error is not None and (not math.isfinite(error) or error < 0):
+                    record = {**record, "mbar_error": None}
                 values[leg].append(record)
                 label = f"{names[edge.source_id]} → {names[edge.target_id]} · {leg} · repeat {repeat}"
                 views.append(
@@ -234,12 +246,17 @@ def aggregate(
                     }
                 )
                 checks = quality(record)
+                if record["mbar_error"] is None:
+                    checks.append("MBAR uncertainty unavailable")
                 raw.append(
                     {
                         "edge_id": edge.edge_id,
                         "leg": leg,
                         "repeat": repeat,
                         "native_repeat": record["native_repeat_id"],
+                        "status": "complete"
+                        if record["mbar_error"] is not None
+                        else "missing uncertainty",
                         "estimate": record["estimate"],
                         "mbar_bootstrap_error": record["mbar_error"],
                         "quality": "; ".join(checks),
@@ -276,6 +293,8 @@ def aggregate(
             flags.append("Between-repeat spread unavailable")
         row = {
             "edge_id": edge.edge_id,
+            "source_id": edge.source_id,
+            "target_id": edge.target_id,
             "source": names[edge.source_id],
             "target": names[edge.target_id],
             "ddg": ddg,
@@ -379,6 +398,8 @@ def aggregate(
             "edges",
             [
                 "edge_id",
+                "source_id",
+                "target_id",
                 "source",
                 "target",
                 "ddg",
@@ -398,6 +419,7 @@ def aggregate(
                 "leg",
                 "repeat",
                 "native_repeat",
+                "status",
                 "estimate",
                 "mbar_bootstrap_error",
                 "quality",

@@ -28,10 +28,10 @@ export function mount(root, {state, signal, onChange}) {
     return el;
   }
   add(root, "h2", state.protocol + " network");
-  add(root, "p", "Select the transformations to retain. Save the network before returning to review. Planning does not run simulations.");
+  add(root, "p", state.frozen ? "Sampling run. Saving confirms all retained transformations. Start a new plan to change them." : "Select the transformations to retain. Save the network before returning to review. Planning does not run simulations.");
   const hashes = add(root, "details");
   add(hashes, "summary", "Prepared input checksums");
-  for (const key of ["receptor","ligands"]) add(hashes, "small", key + " SHA-256 · " + state[key]);
+  for (const key of state.frozen ? ["network"] : ["receptor","ligands"]) add(hashes, "small", key + " SHA-256 · " + state[key]);
   const labels = new Map();
   const nodes = add(root, "section");
   nodes.className = "poses";
@@ -75,6 +75,7 @@ export function mount(root, {state, signal, onChange}) {
     const row = add(root,"div");
     row.className = "pair";
     const box = add(row,"input");
+    box.disabled = state.frozen;
     box.type = "checkbox";
     box.id = "edge-" + boxes.size;
     box.checked = state.selected.includes(edge.id);

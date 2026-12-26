@@ -131,7 +131,13 @@ def _group(name: str) -> str:
 def _catalogue() -> dict[str, Any]:
     from openfe.protocols.openmm_afe import AbsoluteBindingProtocol
 
-    baseline = native_settings({})
+    return model_catalogue(
+        native_settings({}), AbsoluteBindingProtocol.default_settings().protocol_repeats
+    )
+
+
+def model_catalogue(baseline: Any, native_repeats: int) -> dict[str, Any]:
+    """Describe installed protocol fields without constructing simulation systems."""
     fields = []
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -199,7 +205,7 @@ def _catalogue() -> dict[str, Any]:
         "version": 1,
         "engine_name": "OpenFE",
         "engine_version": version("openfe"),
-        "native_protocol_repeats": AbsoluteBindingProtocol.default_settings().protocol_repeats,
+        "native_protocol_repeats": native_repeats,
         "source": "installed",
         "fields": fields,
         "schema": schema,

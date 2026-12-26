@@ -94,7 +94,7 @@ def register(tool: type) -> None:
         requirements=Requirements(planning=planning, local=worker, allocated=worker)
     )
 
-    if tool.name in ("rbfe", "openfe-rbfe-septop"):
+    if tool.name in ("rbfe", "openfe-rbfe-septop", "openfe-abfe"):
         from .portable_network import configure
 
         configure(tool)
