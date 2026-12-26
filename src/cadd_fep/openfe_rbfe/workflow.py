@@ -645,11 +645,21 @@ class RbfeWorkflow(Workflow):
                     for key, path in outputs.items()
                 },
             )
+        from ..portable_network import verify_inputs
+
+        verify_inputs(self.config, job)
         network = plan_network(self.config)
+        if self.config.portable_network is not None:
+            from ..portable_network import choose
+            choose(network, self.config.portable_network.edges)
         validate_review(network)
         report_stage("Publish network bundle")
         path = context.results_dir / "rbfe-network.zip"
         save_bundle(network, path)
+        if self.config.portable_network is not None:
+            from ..portable_network import verify
+            verify_inputs(self.config, job)
+            verify(self.config, path)
         return Result(
             job.id,
             self.tool_name,
