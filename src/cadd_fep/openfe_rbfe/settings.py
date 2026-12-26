@@ -362,6 +362,7 @@ def describe(data: dict[str, Any]) -> dict[str, Any]:
 
         walk(baseline, current)
     return {
+        "version": 1,
         "engine_name": "OpenFE",
         "engine_version": REQUIRED_OPENFE_VERSION,
         "source": source,

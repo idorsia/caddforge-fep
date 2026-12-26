@@ -162,6 +162,7 @@ def test_round_trip(tmp_path, name):
         snapshot["settings"]["portable_network"]["bundle_sha256"] == archive["sha256"]
     )
     settings = snapshot["workbench"]["settings"]["settings_overrides"]
+    assert type(settings["version"]) is int and settings["version"] == 1
     assert settings["engine_version"] == "1.13.0" and settings["source"] == "installed"
     assert (
         next(f["value"] for f in settings["fields"] if f["path"] == "protocol_repeats")
@@ -268,6 +269,7 @@ def test_absolute_settings(tmp_path):
     if client.call("readiness", tool=tool["id"], target="local")["status"] == "ready":
         review = client.call("review", **draft)["snapshot"]["workbench"]
         settings = review["settings"]["settings_overrides"]
+        assert type(settings["version"]) is int and settings["version"] == 1
         assert (
             settings["engine_version"] == "1.13.0" and settings["source"] == "installed"
         )
