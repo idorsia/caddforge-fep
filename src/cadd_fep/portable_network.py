@@ -324,11 +324,30 @@ def configure(tool: type) -> None:
                 semantics=InputSemantics("one positioned ligand", ("sdf",)),
             ),
         )
-        tool.host_output_ports = outputs()
+        import caddforge.host as host
+        if not getattr(host, "PRODUCER_REVIEW_VERSION", 0):
+            tool.host_output_ports = outputs()
+            tool.host_spec = spec.model_copy(update=dict(
+                editable=("settings_overrides","run_quickrun","protocol_repeats"),
+                setup=Capabilities(required=("workbench.v1",)),
+                execution=Capabilities(),results=Capabilities()))
+            return
+        from .openfe_abfe.portable import review_inputs,FIELDS
+        from caddforge.host import Column
+        tool.review_host_inputs=staticmethod(review_inputs)
+        tool.host_output_ports = outputs()+(
+            OutputPort("diagnostics","file","abfe_diagnostics",required=False,
+                semantics=OutputSemantics("Recorded convergence and state matrices","csv","table",
+                    columns=tuple(Column(key,key.replace("_"," ")) for key in FIELDS))),
+            OutputPort("effective_settings","file","effective_settings",required=False,
+                semantics=OutputSemantics("Resolved OpenFE protocol","json","artifact")),
+            OutputPort("preparation","file","abfe_overview",required=False,
+                semantics=OutputSemantics("Preparation and sampling limitations","json","artifact")),
+        )
         tool.host_spec = spec.model_copy(
             update=dict(
                 editable=("settings_overrides", "run_quickrun", "protocol_repeats"),
-                setup=Capabilities(required=("workbench.v1",)),
+                setup=Capabilities(required=("workbench.v1","producer-review.v1")),
                 execution=Capabilities(),
                 results=Capabilities(),
             )

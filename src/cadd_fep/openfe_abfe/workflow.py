@@ -742,6 +742,8 @@ class OpenfeAbfeWorkflow(Workflow):
                         ),
                         executed=self.config.run_quickrun,
                     )
+                    result_obj.paths["abfe_diagnostics"]=results_dir/"abfe-views/diagnostics.csv"
+                    result_obj.paths["abfe_overview"]=results_dir/"abfe-views/overview.json"
                     result_obj.paths["gui_analysis_manifest"] = (
                         run_dir / index.relative_to(work_run_dir)
                     )

@@ -32,6 +32,22 @@ def assets(client, tmp_path, *, single=False):
     pdb.write_text(
         "ATOM      1  CA  ALA A   1      17.000  17.000  17.000  1.00  0.00           C  \nEND\n"
     )
+    if single:
+        from openmm.app import PDBFile, Modeller
+        from openmm.app.forcefield import _getDataDirectories
+        from pathlib import Path
+
+        source = PDBFile(str(Path(_getDataDirectories()[0]) / "test.pdb"))
+        model = Modeller(source.topology, source.positions)
+        model.delete(
+            [
+                r
+                for r in model.topology.residues()
+                if r.name in {"HOH", "Cl", "Na", "CL", "NA"}
+            ]
+        )
+        with pdb.open("w") as handle:
+            PDBFile.writeFile(model.topology, model.positions, handle)
     sdf = tmp_path / "poses.sdf"
     with Chem.SDWriter(str(sdf)) as writer:
         for i, smiles in enumerate(("Cc1ccccc1", "Cc1ccc(C)cc1"), 1):
@@ -242,6 +258,7 @@ def test_ambiguous_septop_transformations_rejected():
 
 
 def test_absolute_settings(tmp_path):
+    pytest.importorskip("openmm")
     client = Client(
         sys.executable, dict(os.environ, CADDFORGE_HOST_ROOT=str(tmp_path / "host"))
     )
@@ -254,7 +271,38 @@ def test_absolute_settings(tmp_path):
         inputs=inputs,
         settings={"run_quickrun": False},
     )
+    if (
+        client.call("readiness", tool=tool["id"], target="planning")["status"]
+        != "ready"
+    ):
+        assert client.request("validate", **draft)["error"] == "planning_not_ready"
+        return
     assert client.call("validate", **draft)["valid"]
+    if "producer-review.v1" in client.call("hello", protocol=[1, 0])["capabilities"]:
+        from rdkit import Chem
+        from rdkit.Chem import AllChem
+
+        def invalid_input(role, path):
+            data = path.read_bytes()
+            handle = client.call(
+                "upload",
+                suffix=path.suffix,
+                sha256=hashlib.sha256(data).hexdigest(),
+                data=base64.b64encode(data).decode(),
+            )["handle"]
+            assert "error" in client.request(
+                "validate", **dict(draft, inputs={**inputs, role: [handle]})
+            )
+
+        mol = Chem.AddHs(Chem.MolFromSmiles("C[NH3+]"))
+        assert AllChem.EmbedMolecule(mol, randomSeed=3) == 0
+        with Chem.SDWriter(str(tmp_path / "charged.sdf")) as writer:
+            writer.write(mol)
+        invalid_input("ligand", tmp_path / "charged.sdf")
+        (tmp_path / "short.pdb").write_text(
+            "ATOM      1  CA  ALA A   1      17.000  17.000  17.000  1.00  0.00           C  \nEND\n"
+        )
+        invalid_input("receptor", tmp_path / "short.pdb")
     invalid = dict(
         draft,
         settings={
@@ -280,3 +328,16 @@ def test_absolute_settings(tmp_path):
         ]:
             draft["settings"]["settings_overrides"] = {key: value}
             assert "error" in client.request("validate", **draft)
+
+
+def test_reference_schedule_rejects_exposed_charges(monkeypatch):
+    from types import SimpleNamespace
+    from cadd_fep.openfe_abfe import settings_gui
+    from cadd_fep.openfe_abfe.portable import review_inputs
+    fields = {"count": 2, "elec": [0, 1], "vdw": [1, 1], "restraints": [0, 1]}
+    monkeypatch.setattr(settings_gui, "describe", lambda _: dict(
+        engine_version="1.13.0", source="reference",
+        fields=[dict(path=k, value=v) for k, v in fields.items()],
+        schedules=[dict(count_field="count", fields=["elec","vdw","restraints"])]))
+    with pytest.raises(ValueError, match="electrostatics"):
+        review_inputs(SimpleNamespace(model_dump=lambda **kw: {}), {})

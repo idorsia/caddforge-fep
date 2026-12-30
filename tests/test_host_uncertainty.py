@@ -144,3 +144,80 @@ def test_wire_result_roles(tmp_path):
         else:
             assert columns["mbar_error"]["unit"] == "kcal/mol"
             assert columns["repeat_spread"]["unit"] == "kcal/mol"
+
+
+@pytest.mark.parametrize("state", ["complete", "failed", "incomplete"])
+def test_host_abfe_replay(tmp_path, state):
+    """Read a recorded two-leg fixture through the installed Host process."""
+    import base64, io, json
+    from uuid import uuid4
+    from caddforge.host.conformance import Client, check_descriptor
+    from caddforge.core import Job, Result, JobStatus
+    from caddforge.core.lifecycle import persist_result
+    from cadd_fep.openfe_abfe.diagnostics import publish_views
+
+    root = tmp_path / "host"
+    client = Client(sys.executable, dict(os.environ, CADDFORGE_HOST_ROOT=str(root)))
+    if (
+        "producer-review.v1"
+        not in client.call("hello", protocol=[1, 0])["capabilities"]
+    ):
+        pytest.skip("Requires coordinated Host producer review")
+    name = "openfe-abfe"
+    descriptor = next(t for t in client.call("catalog")["tools"] if t["id"] == "fep/" + name)
+    # Reading a committed result does not require the optional setup editor.
+    assert not descriptor["blockers"]["results"]
+    if descriptor["blockers"]["setup"]:
+        assert descriptor["blockers"]["setup"] == ["missing:workbench.v1"]
+    identifier = uuid4().hex
+    directory = root / "runs" / identifier
+    directory.mkdir(parents=True)
+    reviews = root / "reviews"
+    reviews.mkdir(exist_ok=True)
+    (reviews / f"{identifier}.json").write_text(
+        json.dumps(dict(snapshot=dict(descriptor=descriptor)))
+    )
+    job = Job(
+        identifier,
+        name,
+        backend="local",
+        run_directory=directory,
+        metadata=dict(
+            host_review=identifier,
+            section="fep",
+            host_outputs=[port["result_path_key"] for port in descriptor["outputs"]],
+        ),
+    )
+    result = Result(
+        identifier, name, JobStatus.FAILED if state == "failed" else JobStatus.COMPLETED
+    )
+    raw = directory / "native.json"
+    data = payload()
+    if state == "incomplete":
+        del data["protocol_result"]["data"]["solvent"]["2"]
+    raw.write_text(json.dumps(data))
+    pdb = directory / "prepared.pdb"
+    pdb.write_text("END\n")
+    views = publish_views(
+        directory, result, raw_result=raw, input_pdb=pdb, repeats=2, executed=True
+    ).parent
+    result.paths.update(
+        free_energy=views / "free_energy.csv",
+        abfe_overview=views / "overview.json",
+        abfe_diagnostics=views / "diagnostics.csv",
+    )
+    persist_result(job, result, registry_path=root / "registry.sqlite")
+    files = {
+        r["name"]: base64.b64decode(
+            client.call("download", handle=r["asset"]["handle"])["data"]
+        ).decode()
+        for r in client.call("results", job=identifier)["rows"]
+        if r.get("available")
+    }
+    rows = list(csv.DictReader(io.StringIO(files["free_energy"])))
+    assert rows[-1]["status"] == state
+    assert rows[-1]["estimate"] == ("-4.5" if state == "complete" else "")
+    assert ("Binding free energy" in json.loads(files["abfe_overview"])["metrics"]) == (
+        state == "complete"
+    )
+    assert "unavailable" in files["abfe_diagnostics"]

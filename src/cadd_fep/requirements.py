@@ -90,8 +90,16 @@ def register(tool: type) -> None:
             ),
         )
     )
+    if tool.name == "openfe-abfe":
+        import caddforge.host as host
+
+        if getattr(host, "PRODUCER_REVIEW_VERSION", 0):
+            planning += (distribution("openmm", ">=8.1.2,<8.5,!=8.3"),)
     if tool.name == "openfe-abfe-extend":
-        planning = worker = engine + (distribution("pymbar", ">=4"), distribution("netCDF4"))
+        planning = worker = engine + (
+            distribution("pymbar", ">=4"),
+            distribution("netCDF4"),
+        )
     tool.host_spec = HostSpec(
         requirements=Requirements(planning=planning, local=worker, allocated=worker)
     )

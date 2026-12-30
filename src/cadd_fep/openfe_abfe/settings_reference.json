@@ -1,7 +1,7 @@
 {
   "version": 1,
   "engine_name": "OpenFE",
-  "engine_version": "1.9.1",
+  "engine_version": "1.13.0",
   "native_protocol_repeats": 3,
   "source": "installed",
   "fields": [
@@ -15,6 +15,7 @@
         "$defs": {
           "ABFEPreEquilOutputSettings": {
             "additionalProperties": false,
+            "description": "Settings controlling the pre-alchemical equilibration MD simulations.",
             "properties": {
               "output_indices": {
                 "default": "all",
@@ -22,6 +23,7 @@
                 "type": "string"
               },
               "checkpoint_interval": {
+                "default": "{\"magnitude\": 1.0, \"units\": \"nanosecond\"}",
                 "title": "Checkpoint Interval",
                 "type": "number"
               },
@@ -55,6 +57,7 @@
                 "title": "Production Trajectory Filename"
               },
               "trajectory_write_interval": {
+                "default": "{\"magnitude\": 20.0, \"units\": \"picosecond\"}",
                 "title": "Trajectory Write Interval",
                 "type": "number"
               },
@@ -172,10 +175,12 @@
             "description": "Settings for the `LangevinDynamicsMove integrator <https://openmmtools.readthedocs.io/en/latest/api/generated/openmmtools.mcmc.LangevinDynamicsMove.html>`_.\n\nNote\n----\nFor some Protocols, an MC \"move\" (e.g. replica exchange swap) is applied\nat a given frequency. In most Protocols the move frequency is defined in\n``MultiStateSimulationSettings.time_per_iteration``.",
             "properties": {
               "timestep": {
+                "default": "{\"magnitude\": 4.0, \"units\": \"femtosecond\"}",
                 "title": "Timestep",
                 "type": "number"
               },
               "langevin_collision_rate": {
+                "default": "{\"magnitude\": 1.0, \"units\": \"1 / picosecond\"}",
                 "title": "Langevin Collision Rate",
                 "type": "number"
               },
@@ -194,9 +199,31 @@
                 "title": "Constraint Tolerance",
                 "type": "number"
               },
+              "barostat": {
+                "default": "MonteCarloBarostat",
+                "enum": [
+                  "MonteCarloBarostat",
+                  "MonteCarloMembraneBarostat"
+                ],
+                "title": "Barostat",
+                "type": "string"
+              },
               "barostat_frequency": {
+                "default": "{\"magnitude\": 25.0, \"units\": \"timestep\"}",
                 "title": "Barostat Frequency",
                 "type": "number"
+              },
+              "surface_tension": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": "{\"magnitude\": 0, \"units\": \"bar * nanometer\"}",
+                "title": "Surface Tension"
               },
               "remove_com": {
                 "default": false,
@@ -339,6 +366,31 @@
             "title": "MDSimulationSettings",
             "type": "object"
           },
+          "MultiStateAnalysisSettings": {
+            "additionalProperties": false,
+            "description": "Settings for MultiState simulation analysis",
+            "properties": {
+              "protein_selection": {
+                "default": "protein and name CA",
+                "title": "Protein Selection",
+                "type": "string"
+              },
+              "skip": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Skip"
+              }
+            },
+            "title": "MultiStateAnalysisSettings",
+            "type": "object"
+          },
           "MultiStateOutputSettings": {
             "additionalProperties": false,
             "description": "Settings for MultiState simulation output settings,\nwriting to disk, etc...",
@@ -349,6 +401,7 @@
                 "type": "string"
               },
               "checkpoint_interval": {
+                "default": "{\"magnitude\": 1.0, \"units\": \"nanosecond\"}",
                 "title": "Checkpoint Interval",
                 "type": "number"
               },
@@ -388,6 +441,7 @@
                     "type": "null"
                   }
                 ],
+                "default": "{\"magnitude\": 100.0, \"units\": \"picosecond\"}",
                 "title": "Positions Write Frequency"
               },
               "velocities_write_frequency": {
@@ -429,6 +483,7 @@
                 "type": "string"
               },
               "time_per_iteration": {
+                "default": "{\"magnitude\": 2.5, \"units\": \"picosecond\"}",
                 "title": "Time Per Iteration",
                 "type": "number"
               },
@@ -441,6 +496,7 @@
                     "type": "null"
                   }
                 ],
+                "default": "{\"magnitude\": 250.0, \"units\": \"picosecond\"}",
                 "title": "Real Time Analysis Interval"
               },
               "early_termination_target_error": {
@@ -452,9 +508,11 @@
                     "type": "null"
                   }
                 ],
+                "default": "{\"magnitude\": 0.0, \"units\": \"kilocalorie_per_mole\"}",
                 "title": "Early Termination Target Error"
               },
               "real_time_analysis_minimum_time": {
+                "default": "{\"magnitude\": 500.0, \"units\": \"picosecond\"}",
                 "title": "Real Time Analysis Minimum Time",
                 "type": "number"
               },
@@ -485,17 +543,6 @@
             "additionalProperties": false,
             "description": "Settings for controlling partial charge assignment using the OpenFF tooling",
             "properties": {
-              "partial_charge_method": {
-                "default": "am1bcc",
-                "enum": [
-                  "am1bcc",
-                  "am1bccelf10",
-                  "nagl",
-                  "espaloma"
-                ],
-                "title": "Partial Charge Method",
-                "type": "string"
-              },
               "off_toolkit_backend": {
                 "default": "ambertools",
                 "enum": [
@@ -529,6 +576,17 @@
                 ],
                 "default": null,
                 "title": "Nagl Model"
+              },
+              "partial_charge_method": {
+                "default": "am1bcc",
+                "enum": [
+                  "am1bcc",
+                  "am1bccelf10",
+                  "nagl",
+                  "espaloma"
+                ],
+                "title": "Partial Charge Method",
+                "type": "string"
               }
             },
             "title": "OpenFFPartialChargeSettings",
@@ -593,6 +651,7 @@
                     "type": "null"
                   }
                 ],
+                "default": "{\"magnitude\": 1.5, \"units\": \"nanometer\"}",
                 "title": "Solvent Padding"
               },
               "box_shape": {
@@ -654,7 +713,7 @@
           },
           "OpenMMSystemGeneratorFFSettings": {
             "additionalProperties": false,
-            "description": "Parameters to set up the force field with OpenMM ForceFields\n\n.. note::\n   Currently, this stores what is needed for the\n   :class:`openmmforcefields.system_generators.SystemGenerator` signature.\n   See the `OpenMMForceField SystemGenerator documentation`_ for more details.\n\n\n.. _`OpenMMForceField SystemGenerator documentation`:\n   https://github.com/openmm/openmmforcefields#automating-force-field-management-with-systemgenerator",
+            "description": "Parameters to set up the force field with `OpenMMForceFields <https://github.com/openmm/openmmforcefields>`.\n\n.. note::\n   Currently, this stores what is needed for the\n   :class:`openmmforcefields.system_generators.SystemGenerator` signature.\n   See the `OpenMMForceFields SystemGenerator documentation`_ for more details.\n\n\n.. _`OpenMMForceFields SystemGenerator documentation`:\n   https://github.com/openmm/openmmforcefields#automating-force-field-management-with-systemgenerator",
             "properties": {
               "constraints": {
                 "anyOf": [
@@ -688,7 +747,8 @@
                   "amber/ff14SB.xml",
                   "amber/tip3p_standard.xml",
                   "amber/tip3p_HFE_multivalent.xml",
-                  "amber/phosaa10.xml"
+                  "amber/phosaa10.xml",
+                  "amber/lipid17_merged.xml"
                 ],
                 "items": {
                   "type": "string"
@@ -707,6 +767,7 @@
                 "type": "string"
               },
               "nonbonded_cutoff": {
+                "default": "{\"magnitude\": 0.9, \"units\": \"nanometer\"}",
                 "description": "Cutoff value for short range nonbonded interactions in nm. Compatible units will be converted to nm.",
                 "title": "Nonbonded Cutoff",
                 "type": "number"
@@ -849,7 +910,8 @@
           "amber/ff14SB.xml",
           "amber/tip3p_standard.xml",
           "amber/tip3p_HFE_multivalent.xml",
-          "amber/phosaa10.xml"
+          "amber/phosaa10.xml",
+          "amber/lipid17_merged.xml"
         ],
         "items": {
           "type": "string"
@@ -863,7 +925,8 @@
         "amber/ff14SB.xml",
         "amber/tip3p_standard.xml",
         "amber/tip3p_HFE_multivalent.xml",
-        "amber/phosaa10.xml"
+        "amber/phosaa10.xml",
+        "amber/lipid17_merged.xml"
       ],
       "common": false,
       "description": "Bundled XML names or accessible server paths. Local Include dependencies are retained and staged together."
@@ -2037,9 +2100,9 @@
       "description": ""
     },
     {
-      "path": "integrator_settings.timestep",
+      "path": "solvent_integrator_settings.timestep",
       "label": "Timestep",
-      "group": "Integrator",
+      "group": "Solvent Integrator",
       "schema": {
         "type": "number"
       },
@@ -2049,9 +2112,9 @@
       "description": ""
     },
     {
-      "path": "integrator_settings.langevin_collision_rate",
+      "path": "solvent_integrator_settings.langevin_collision_rate",
       "label": "Langevin collision rate",
-      "group": "Integrator",
+      "group": "Solvent Integrator",
       "schema": {
         "type": "number"
       },
@@ -2061,9 +2124,9 @@
       "description": ""
     },
     {
-      "path": "integrator_settings.reassign_velocities",
+      "path": "solvent_integrator_settings.reassign_velocities",
       "label": "Reassign velocities",
-      "group": "Integrator",
+      "group": "Solvent Integrator",
       "schema": {
         "default": false,
         "title": "Reassign Velocities",
@@ -2076,9 +2139,9 @@
       "description": ""
     },
     {
-      "path": "integrator_settings.n_restart_attempts",
+      "path": "solvent_integrator_settings.n_restart_attempts",
       "label": "N restart attempts",
-      "group": "Integrator",
+      "group": "Solvent Integrator",
       "schema": {
         "default": 20,
         "title": "N Restart Attempts",
@@ -2091,9 +2154,9 @@
       "description": ""
     },
     {
-      "path": "integrator_settings.constraint_tolerance",
+      "path": "solvent_integrator_settings.constraint_tolerance",
       "label": "Constraint tolerance",
-      "group": "Integrator",
+      "group": "Solvent Integrator",
       "schema": {
         "default": 1e-06,
         "title": "Constraint Tolerance",
@@ -2106,9 +2169,28 @@
       "description": ""
     },
     {
-      "path": "integrator_settings.barostat_frequency",
+      "path": "solvent_integrator_settings.barostat",
+      "label": "Barostat",
+      "group": "Solvent Integrator",
+      "schema": {
+        "default": "MonteCarloBarostat",
+        "enum": [
+          "MonteCarloBarostat",
+          "MonteCarloMembraneBarostat"
+        ],
+        "title": "Barostat",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "MonteCarloBarostat",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_integrator_settings.barostat_frequency",
       "label": "Barostat frequency",
-      "group": "Integrator",
+      "group": "Solvent Integrator",
       "schema": {
         "type": "number"
       },
@@ -2118,9 +2200,162 @@
       "description": ""
     },
     {
-      "path": "integrator_settings.remove_com",
+      "path": "solvent_integrator_settings.surface_tension",
+      "label": "Surface tension",
+      "group": "Solvent Integrator",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "unit": "bar * nanometer",
+      "default": "0 bar * nanometer",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "solvent_integrator_settings.remove_com",
       "label": "Remove com",
-      "group": "Integrator",
+      "group": "Solvent Integrator",
+      "schema": {
+        "default": false,
+        "title": "Remove Com",
+        "type": "boolean",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": false,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_integrator_settings.timestep",
+      "label": "Timestep",
+      "group": "Complex Integrator",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "femtosecond",
+      "default": "4.0 femtosecond",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_integrator_settings.langevin_collision_rate",
+      "label": "Langevin collision rate",
+      "group": "Complex Integrator",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "1 / picosecond",
+      "default": "1.0 1 / picosecond",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_integrator_settings.reassign_velocities",
+      "label": "Reassign velocities",
+      "group": "Complex Integrator",
+      "schema": {
+        "default": false,
+        "title": "Reassign Velocities",
+        "type": "boolean",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": false,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_integrator_settings.n_restart_attempts",
+      "label": "N restart attempts",
+      "group": "Complex Integrator",
+      "schema": {
+        "default": 20,
+        "title": "N Restart Attempts",
+        "type": "integer",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": 20,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_integrator_settings.constraint_tolerance",
+      "label": "Constraint tolerance",
+      "group": "Complex Integrator",
+      "schema": {
+        "default": 1e-06,
+        "title": "Constraint Tolerance",
+        "type": "number",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": 1e-06,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_integrator_settings.barostat",
+      "label": "Barostat",
+      "group": "Complex Integrator",
+      "schema": {
+        "default": "MonteCarloBarostat",
+        "enum": [
+          "MonteCarloBarostat",
+          "MonteCarloMembraneBarostat"
+        ],
+        "title": "Barostat",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "MonteCarloBarostat",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_integrator_settings.barostat_frequency",
+      "label": "Barostat frequency",
+      "group": "Complex Integrator",
+      "schema": {
+        "type": "number"
+      },
+      "unit": "timestep",
+      "default": "25.0 timestep",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_integrator_settings.surface_tension",
+      "label": "Surface tension",
+      "group": "Complex Integrator",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "unit": "bar * nanometer",
+      "default": "0 bar * nanometer",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "complex_integrator_settings.remove_com",
+      "label": "Remove com",
+      "group": "Complex Integrator",
       "schema": {
         "default": false,
         "title": "Remove Com",
@@ -3251,27 +3486,6 @@
       "description": ""
     },
     {
-      "path": "partial_charge_settings.partial_charge_method",
-      "label": "Partial charge method",
-      "group": "Partial Charge",
-      "schema": {
-        "default": "am1bcc",
-        "enum": [
-          "am1bcc",
-          "am1bccelf10",
-          "nagl",
-          "espaloma"
-        ],
-        "title": "Partial Charge Method",
-        "type": "string",
-        "$defs": {}
-      },
-      "unit": null,
-      "default": "am1bcc",
-      "common": false,
-      "description": ""
-    },
-    {
       "path": "partial_charge_settings.off_toolkit_backend",
       "label": "Off toolkit backend",
       "group": "Partial Charge",
@@ -3332,6 +3546,27 @@
       },
       "unit": null,
       "default": null,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "partial_charge_settings.partial_charge_method",
+      "label": "Partial charge method",
+      "group": "Partial Charge",
+      "schema": {
+        "default": "am1bcc",
+        "enum": [
+          "am1bcc",
+          "am1bccelf10",
+          "nagl",
+          "espaloma"
+        ],
+        "title": "Partial Charge Method",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "am1bcc",
       "common": false,
       "description": ""
     },
@@ -3491,12 +3726,120 @@
       "default": "bonded",
       "common": false,
       "description": ""
+    },
+    {
+      "path": "restraint_settings.host_restraint_ids",
+      "label": "Host restraint ids",
+      "group": "Restraints",
+      "schema": {
+        "anyOf": [
+          {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Host Restraint Ids",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": null,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "restraint_settings.guest_restraint_ids",
+      "label": "Guest restraint ids",
+      "group": "Restraints",
+      "schema": {
+        "anyOf": [
+          {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Guest Restraint Ids",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": null,
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "analysis_settings.protein_selection",
+      "label": "Protein selection",
+      "group": "Analysis",
+      "schema": {
+        "default": "protein and name CA",
+        "title": "Protein Selection",
+        "type": "string",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": "protein and name CA",
+      "common": false,
+      "description": ""
+    },
+    {
+      "path": "analysis_settings.skip",
+      "label": "Skip",
+      "group": "Analysis",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Skip",
+        "$defs": {}
+      },
+      "unit": null,
+      "default": null,
+      "common": false,
+      "description": ""
     }
   ],
   "schema": {
     "$defs": {
       "ABFEPreEquilOutputSettings": {
         "additionalProperties": false,
+        "description": "Settings controlling the pre-alchemical equilibration MD simulations.",
         "properties": {
           "output_indices": {
             "default": "all",
@@ -3504,6 +3847,7 @@
             "type": "string"
           },
           "checkpoint_interval": {
+            "default": "{\"magnitude\": 1.0, \"units\": \"nanosecond\"}",
             "title": "Checkpoint Interval",
             "type": "number"
           },
@@ -3537,6 +3881,7 @@
             "title": "Production Trajectory Filename"
           },
           "trajectory_write_interval": {
+            "default": "{\"magnitude\": 20.0, \"units\": \"picosecond\"}",
             "title": "Trajectory Write Interval",
             "type": "number"
           },
@@ -3654,10 +3999,12 @@
         "description": "Settings for the `LangevinDynamicsMove integrator <https://openmmtools.readthedocs.io/en/latest/api/generated/openmmtools.mcmc.LangevinDynamicsMove.html>`_.\n\nNote\n----\nFor some Protocols, an MC \"move\" (e.g. replica exchange swap) is applied\nat a given frequency. In most Protocols the move frequency is defined in\n``MultiStateSimulationSettings.time_per_iteration``.",
         "properties": {
           "timestep": {
+            "default": "{\"magnitude\": 4.0, \"units\": \"femtosecond\"}",
             "title": "Timestep",
             "type": "number"
           },
           "langevin_collision_rate": {
+            "default": "{\"magnitude\": 1.0, \"units\": \"1 / picosecond\"}",
             "title": "Langevin Collision Rate",
             "type": "number"
           },
@@ -3676,9 +4023,31 @@
             "title": "Constraint Tolerance",
             "type": "number"
           },
+          "barostat": {
+            "default": "MonteCarloBarostat",
+            "enum": [
+              "MonteCarloBarostat",
+              "MonteCarloMembraneBarostat"
+            ],
+            "title": "Barostat",
+            "type": "string"
+          },
           "barostat_frequency": {
+            "default": "{\"magnitude\": 25.0, \"units\": \"timestep\"}",
             "title": "Barostat Frequency",
             "type": "number"
+          },
+          "surface_tension": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "{\"magnitude\": 0, \"units\": \"bar * nanometer\"}",
+            "title": "Surface Tension"
           },
           "remove_com": {
             "default": false,
@@ -3821,6 +4190,31 @@
         "title": "MDSimulationSettings",
         "type": "object"
       },
+      "MultiStateAnalysisSettings": {
+        "additionalProperties": false,
+        "description": "Settings for MultiState simulation analysis",
+        "properties": {
+          "protein_selection": {
+            "default": "protein and name CA",
+            "title": "Protein Selection",
+            "type": "string"
+          },
+          "skip": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Skip"
+          }
+        },
+        "title": "MultiStateAnalysisSettings",
+        "type": "object"
+      },
       "MultiStateOutputSettings": {
         "additionalProperties": false,
         "description": "Settings for MultiState simulation output settings,\nwriting to disk, etc...",
@@ -3831,6 +4225,7 @@
             "type": "string"
           },
           "checkpoint_interval": {
+            "default": "{\"magnitude\": 1.0, \"units\": \"nanosecond\"}",
             "title": "Checkpoint Interval",
             "type": "number"
           },
@@ -3870,6 +4265,7 @@
                 "type": "null"
               }
             ],
+            "default": "{\"magnitude\": 100.0, \"units\": \"picosecond\"}",
             "title": "Positions Write Frequency"
           },
           "velocities_write_frequency": {
@@ -3911,6 +4307,7 @@
             "type": "string"
           },
           "time_per_iteration": {
+            "default": "{\"magnitude\": 2.5, \"units\": \"picosecond\"}",
             "title": "Time Per Iteration",
             "type": "number"
           },
@@ -3923,6 +4320,7 @@
                 "type": "null"
               }
             ],
+            "default": "{\"magnitude\": 250.0, \"units\": \"picosecond\"}",
             "title": "Real Time Analysis Interval"
           },
           "early_termination_target_error": {
@@ -3934,9 +4332,11 @@
                 "type": "null"
               }
             ],
+            "default": "{\"magnitude\": 0.0, \"units\": \"kilocalorie_per_mole\"}",
             "title": "Early Termination Target Error"
           },
           "real_time_analysis_minimum_time": {
+            "default": "{\"magnitude\": 500.0, \"units\": \"picosecond\"}",
             "title": "Real Time Analysis Minimum Time",
             "type": "number"
           },
@@ -3967,17 +4367,6 @@
         "additionalProperties": false,
         "description": "Settings for controlling partial charge assignment using the OpenFF tooling",
         "properties": {
-          "partial_charge_method": {
-            "default": "am1bcc",
-            "enum": [
-              "am1bcc",
-              "am1bccelf10",
-              "nagl",
-              "espaloma"
-            ],
-            "title": "Partial Charge Method",
-            "type": "string"
-          },
           "off_toolkit_backend": {
             "default": "ambertools",
             "enum": [
@@ -4011,6 +4400,17 @@
             ],
             "default": null,
             "title": "Nagl Model"
+          },
+          "partial_charge_method": {
+            "default": "am1bcc",
+            "enum": [
+              "am1bcc",
+              "am1bccelf10",
+              "nagl",
+              "espaloma"
+            ],
+            "title": "Partial Charge Method",
+            "type": "string"
           }
         },
         "title": "OpenFFPartialChargeSettings",
@@ -4075,6 +4475,7 @@
                 "type": "null"
               }
             ],
+            "default": "{\"magnitude\": 1.5, \"units\": \"nanometer\"}",
             "title": "Solvent Padding"
           },
           "box_shape": {
@@ -4136,7 +4537,7 @@
       },
       "OpenMMSystemGeneratorFFSettings": {
         "additionalProperties": false,
-        "description": "Parameters to set up the force field with OpenMM ForceFields\n\n.. note::\n   Currently, this stores what is needed for the\n   :class:`openmmforcefields.system_generators.SystemGenerator` signature.\n   See the `OpenMMForceField SystemGenerator documentation`_ for more details.\n\n\n.. _`OpenMMForceField SystemGenerator documentation`:\n   https://github.com/openmm/openmmforcefields#automating-force-field-management-with-systemgenerator",
+        "description": "Parameters to set up the force field with `OpenMMForceFields <https://github.com/openmm/openmmforcefields>`.\n\n.. note::\n   Currently, this stores what is needed for the\n   :class:`openmmforcefields.system_generators.SystemGenerator` signature.\n   See the `OpenMMForceFields SystemGenerator documentation`_ for more details.\n\n\n.. _`OpenMMForceFields SystemGenerator documentation`:\n   https://github.com/openmm/openmmforcefields#automating-force-field-management-with-systemgenerator",
         "properties": {
           "constraints": {
             "anyOf": [
@@ -4170,7 +4571,8 @@
               "amber/ff14SB.xml",
               "amber/tip3p_standard.xml",
               "amber/tip3p_HFE_multivalent.xml",
-              "amber/phosaa10.xml"
+              "amber/phosaa10.xml",
+              "amber/lipid17_merged.xml"
             ],
             "items": {
               "type": "string"
@@ -4189,6 +4591,7 @@
             "type": "string"
           },
           "nonbonded_cutoff": {
+            "default": "{\"magnitude\": 0.9, \"units\": \"nanometer\"}",
             "description": "Cutoff value for short range nonbonded interactions in nm. Compatible units will be converted to nm.",
             "title": "Nonbonded Cutoff",
             "type": "number"
@@ -4290,7 +4693,10 @@
       "engine_settings": {
         "$ref": "#/$defs/OpenMMEngineSettings"
       },
-      "integrator_settings": {
+      "solvent_integrator_settings": {
+        "$ref": "#/$defs/IntegratorSettings"
+      },
+      "complex_integrator_settings": {
         "$ref": "#/$defs/IntegratorSettings"
       },
       "complex_equil_simulation_settings": {
@@ -4322,6 +4728,9 @@
       },
       "restraint_settings": {
         "$ref": "#/$defs/BaseRestraintSettings"
+      },
+      "analysis_settings": {
+        "$ref": "#/$defs/MultiStateAnalysisSettings"
       }
     },
     "required": [
@@ -4334,7 +4743,8 @@
       "complex_lambda_settings",
       "solvent_lambda_settings",
       "engine_settings",
-      "integrator_settings",
+      "solvent_integrator_settings",
+      "complex_integrator_settings",
       "complex_equil_simulation_settings",
       "complex_simulation_settings",
       "solvent_equil_simulation_settings",

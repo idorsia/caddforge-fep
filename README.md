@@ -751,3 +751,11 @@ convergence. Inspect quality warnings and native diagnostics before use.
 Local conformance exercises review and plan publication on installed
 OpenFE, with measurement fixtures for analysis. Physical sampling, GPU
 availability and allocated execution require separate qualification.
+
+### Portable ABFE diagnostics (unreleased)
+
+The Host result ports include the resolved protocol, preparation summary
+and a CSV of recorded series and matrices. Each point or cell identifies
+the leg, repeat and native axes. Empty cells mean unavailable. Use the
+overall row in `free_energy` only when its status is `complete`.
+Diagnostic availability alone does not establish convergence.

@@ -58,6 +58,7 @@ def publish_views(
     """Produce bounded manifests from native, explicitly identified result units."""
     directory = work / "results/abfe-views"
     directory.mkdir(parents=True, exist_ok=True)
+    views = []
     records = []
     warnings = [
         "Diagnostic plots help assess sampling; they do not establish convergence by themselves."
@@ -139,12 +140,15 @@ def publish_views(
         if not isinstance(repeats_data, dict):
             continue
         for ordinal, (repeat_id, units) in enumerate(repeats_data.items()):
-            if not isinstance(units, (list, tuple)) or not units:
+            if not isinstance(units, (list, tuple)) or len(units)!=1:
                 continue
             output = getattr(units[0], "outputs", None)
             if output is None and isinstance(units[0], dict):
                 output = units[0].get("outputs")
             if not isinstance(output, dict):
+                continue
+            if str(output.get("repeat_id",repeat_id))!=str(repeat_id) or output.get("simtype",leg)!=leg:
+                warnings.append("Conflicting native repeat identity. Diagnostics omitted.")
                 continue
             group = f"{leg}:{repeat_id}"
             label = f"{leg.capitalize()} · repeat {ordinal + 1} · {str(repeat_id)[:12]}"
@@ -186,7 +190,7 @@ def publish_views(
                     points = []
                     intervals = []
                     for i, (x, y) in enumerate(zip(fractions, values)):
-                        if not all(math.isfinite(float(v)) for v in (x, y)):
+                        if not all(v is not None and math.isfinite(float(v)) for v in (x, y)):
                             continue
                         points.append([float(x), float(y), 0])
                         error = (
@@ -257,7 +261,7 @@ def publish_views(
                     writer = csv.writer(text)
                     writer.writerow(["row_state", "column_state", "value"])
                     for i, row in enumerate(matrix):
-                        values = [float(v) for v in row]
+                        values = [float(v) if v is not None else math.nan for v in row]
                         stream.write(struct.pack("<" + "d" * len(values), *values))
                         writer.writerows(
                             (i, j, v if math.isfinite(v) else "")
@@ -326,8 +330,11 @@ def publish_views(
                             }
                         )
             details["images"] = images
+            views.append(details)
             view("diagnostics", group, label, details)
             records.append({"leg": leg, "repeat_id": str(repeat_id)})
+    from .portable import publish
+    publish(directory,views)
     table = directory / "estimates.csv"
     with table.open("w", newline="") as stream:
         writer = csv.DictWriter(
