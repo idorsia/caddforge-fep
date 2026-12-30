@@ -27,6 +27,9 @@ def review_inputs(config: Any, evidence: dict[str, Any]) -> dict[str, Any]:
             column = values[key]
             if len(column) != n or any(not 0 <= x <= 1 for x in column):
                 raise ValueError("Each leg needs one lambda value per replica")
+        electrostatics, vdw, _ = schedule["fields"]
+        if any(q < 1 and v == 1 for q, v in zip(values[electrostatics], values[vdw], strict=True)):
+            raise ValueError("Remove electrostatics before fully decoupling van der Waals interactions")
     serials = set()
     for line in config.protein_pdb.read_text().splitlines():
         if line.startswith(("ATOM  ", "HETATM")):

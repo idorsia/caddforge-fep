@@ -328,3 +328,16 @@ def test_absolute_settings(tmp_path):
         ]:
             draft["settings"]["settings_overrides"] = {key: value}
             assert "error" in client.request("validate", **draft)
+
+
+def test_reference_schedule_rejects_exposed_charges(monkeypatch):
+    from types import SimpleNamespace
+    from cadd_fep.openfe_abfe import settings_gui
+    from cadd_fep.openfe_abfe.portable import review_inputs
+    fields = {"count": 2, "elec": [0, 1], "vdw": [1, 1], "restraints": [0, 1]}
+    monkeypatch.setattr(settings_gui, "describe", lambda _: dict(
+        engine_version="1.13.0", source="reference",
+        fields=[dict(path=k, value=v) for k, v in fields.items()],
+        schedules=[dict(count_field="count", fields=["elec","vdw","restraints"])]))
+    with pytest.raises(ValueError, match="electrostatics"):
+        review_inputs(SimpleNamespace(model_dump=lambda **kw: {}), {})
