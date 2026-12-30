@@ -55,6 +55,13 @@ def review_inputs(config: Any, evidence: dict[str, Any]) -> dict[str, Any]:
         for x in point
     ):
         raise ValueError("Invalid coordinates")
+    from .workflow import OpenfeAbfeWorkflow
+
+    workflow = OpenfeAbfeWorkflow(config)
+    workflow._ensure_neutral(ligand)
+    workflow._validate_protein_pdb(
+        config.protein_pdb, workflow._protein_validation_forcefields(config)
+    )
     return dict(
         protocol="AbsoluteBindingProtocol",
         engine_version=catalog["engine_version"],

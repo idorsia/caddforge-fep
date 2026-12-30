@@ -34,7 +34,10 @@ def test_planning_and_worker_profiles(tmp_path):
             if check["requirement"]["name"] == "openfe"
         ]
         assert bool(engine) == (key in {"fep/rbfe", "fep/openfe-abfe-extend"})
-        if not engine:
+        if key == "fep/openfe-abfe" and planner["status"] != "ready":
+            assert planner["status"] == "blocked"
+            assert any(c["requirement"]["name"] == "openmm" and c["status"] in {"missing","incompatible"} for c in planner["checks"])
+        elif not engine:
             assert planner["status"] == "ready"
         else:
             assert engine[0]["requirement"]["versions"] == "==1.13.0"
@@ -56,7 +59,10 @@ def test_wrong_planner_and_compute_versions(tmp_path, monkeypatch):
         for target in ("local", "allocated", "planning"):
             report = readiness(plan, target, on_allocated_worker=target == "allocated")
             if target == "planning" and tool is not RbfeTool:
-                assert report.status == "ready"
+                if tool is OpenfeAbfeTool and report.status == "blocked":
+                    assert any(c.requirement.name=="openmm" and c.status in {"missing","incompatible"} for c in report.checks)
+                else:
+                    assert report.status == "ready"
                 continue
             assert report.status == "blocked"
             assert any(
