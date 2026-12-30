@@ -2,7 +2,7 @@
 
 Install this plugin with `python -m pip install caddforge-fep`. It depends directly
 on `caddforge-core`; Python imports and CLI commands still use `caddforge`.
-FEP 0.13.0 requires `caddforge-core>=0.28.0`; its GUI extra requires `caddforge-gui>=0.12.0`. Hybrid RBFE requires OpenFE 1.13.0 and can prioritize a mapped close analogue of an experimental reference during affinity-guided planning.
+FEP 0.13.0 requires `caddforge-core>=0.28.1`; its GUI extra requires `caddforge-gui>=0.12.0`. Hybrid RBFE requires OpenFE 1.13.0 and can prioritize a mapped close analogue of an experimental reference during affinity-guided planning.
 For the complete public toolbox, including user-facing extras, install
 `python -m pip install caddforge`. When migrating an existing environment, uninstall
 the former `caddforge` core distribution before installing renamed core and updated plugins.
