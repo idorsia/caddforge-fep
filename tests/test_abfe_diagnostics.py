@@ -111,3 +111,17 @@ def test_preparation_and_partial_results_do_not_claim_overall_free_energy(tmp_pa
         summary = json.loads((index.parent / "overview.json").read_text())
         assert "Binding free energy" not in summary["metrics"]
         assert summary["warnings"]
+
+
+def test_portable_native_tables(tmp_path):
+    raw=tmp_path/"partial.json"
+    outputs={"forward_and_reverse_energies":{"fractions":[0.5,1],"forward_DGs":[None,-1.25]},
+        "unit_mbar_overlap":{"matrix":[[1,0],[None,1]]}}
+    raw.write_text(json.dumps({"protocol_result":{"data":{"complex":{"abc":[{"outputs":outputs}]}}}}))
+    index=publish_views(tmp_path,Result("fixture","openfe-abfe",JobStatus.FAILED),raw_result=raw,
+        input_pdb=tmp_path/"absent",repeats=2,executed=True)
+    rows=list(csv.DictReader((index.parent/"diagnostics.csv").open()))
+    assert rows[0]["value"]=="-1.25" and rows[0]["lower"]==""
+    assert rows[2]["value"]=="0.0" and rows[3]["value"]==""
+    assert all(row["repeat_id"]=="abc" and row["leg"]=="complex" for row in rows)
+    assert not list(csv.DictReader((index.parent/"free_energy.csv").open()))[-1]["estimate"]
