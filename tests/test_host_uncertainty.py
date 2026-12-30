@@ -164,7 +164,11 @@ def test_host_abfe_replay(tmp_path, state):
     ):
         pytest.skip("Requires coordinated Host producer review")
     name = "openfe-abfe"
-    descriptor = check_descriptor(client, "fep/" + name)
+    descriptor = next(t for t in client.call("catalog")["tools"] if t["id"] == "fep/" + name)
+    # Reading a committed result does not require the optional setup editor.
+    assert not descriptor["blockers"]["results"]
+    if descriptor["blockers"]["setup"]:
+        assert descriptor["blockers"]["setup"] == ["missing:workbench.v1"]
     identifier = uuid4().hex
     directory = root / "runs" / identifier
     directory.mkdir(parents=True)
