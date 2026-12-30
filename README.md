@@ -2,7 +2,7 @@
 
 Install this plugin with `python -m pip install caddforge-fep`. It depends directly
 on `caddforge-core`; Python imports and CLI commands still use `caddforge`.
-FEP 0.12.0 requires `caddforge-core>=0.27.0`; its GUI extra requires `caddforge-gui>=0.12.0`. Hybrid RBFE requires OpenFE 1.13.0 and can prioritize a mapped close analogue of an experimental reference during affinity-guided planning.
+FEP 0.13.0 requires `caddforge-core>=0.28.0`; its GUI extra requires `caddforge-gui>=0.12.0`. Hybrid RBFE requires OpenFE 1.13.0 and can prioritize a mapped close analogue of an experimental reference during affinity-guided planning.
 For the complete public toolbox, including user-facing extras, install
 `python -m pip install caddforge`. When migrating an existing environment, uninstall
 the former `caddforge` core distribution before installing renamed core and updated plugins.
@@ -645,7 +645,9 @@ FEP/docking, and publish docking/descriptors before MD.
 
 Query `readiness` separately for `planning`, `local` and `allocated`.
 Planning ABFE drafts and SepTop networks uses the base Python environment
-(RDKit, NetworkX and PDBFixer). The ABFE reference catalogue is labelled
+(RDKit, NetworkX and PDBFixer). ABFE setup also requires OpenMM
+(`>=8.1.2,<8.5,!=8.3`) and
+the GUI extra. The ABFE reference catalogue is labelled
 with its original version and cannot certify a worker. For Hybrid planning,
 activate OpenFE 1.13.0 on the host as well. Check the operation blockers
 independently of readiness. This API does not inspect an allocation from
@@ -752,7 +754,7 @@ Local conformance exercises review and plan publication on installed
 OpenFE, with measurement fixtures for analysis. Physical sampling, GPU
 availability and allocated execution require separate qualification.
 
-### Portable ABFE diagnostics (unreleased)
+### Portable ABFE diagnostics
 
 The Host result ports include the resolved protocol, preparation summary
 and a CSV of recorded series and matrices. Each point or cell identifies
